@@ -31,10 +31,11 @@ pub fn apple_epoch_to_utc(raw: i64) -> Option<DateTime<Utc>> {
 /// Handles come from `handle.uncanonicalized_id` and may include
 /// phone numbers (`+15551234567`) or email addresses (`user@example.com`).
 ///
-/// - Phone: strips non-digit characters (keeps `+` if present at the start),
-///   lowercases, and collapses the `+` prefix when it is followed only by digits.
 /// - Email: lowercases and trims.
-/// - Unknown / empty: returns the input unchanged.
+/// - Phone: strips non-digit characters. Keeps `+` when the input starts with
+///   `+` and at least one digit remains.
+/// - Whitespace-only input trims to `""`.
+/// - Digit-less non-email input maps to `""`.
 pub fn sender_id(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -43,7 +44,6 @@ pub fn sender_id(raw: &str) -> String {
     if trimmed.contains('@') {
         return trimmed.to_lowercase();
     }
-    // Phone-like: strip everything except digits and a leading `+`.
     let has_plus = trimmed.starts_with('+');
     let digits: String = trimmed.chars().filter(|c| c.is_ascii_digit()).collect();
     if has_plus && !digits.is_empty() {
@@ -94,8 +94,16 @@ mod tests {
     #[test]
     fn near_threshold_seconds_treated_as_seconds() {
         let dt = apple_epoch_to_utc(NS_THRESHOLD).expect("at threshold");
-        // NS_THRESHOLD seconds after 2001-01-01 → somewhere in 2317
-        assert!(dt.year() > 2024);
+        // 2001-01-01 + 10_000_000_000 s = 2317-11-21
+        assert_eq!(dt.year(), 2317);
+    }
+
+    #[test]
+    fn above_threshold_treated_as_nanoseconds() {
+        // 10_000_000_001 is above threshold → treated as nanoseconds → ~10 seconds
+        let dt = apple_epoch_to_utc(10_000_000_001).expect("just above threshold nanos");
+        assert_eq!(dt.year(), 2001);
+        assert_eq!(dt.second(), 10);
     }
 
     #[test]
@@ -105,9 +113,22 @@ mod tests {
     }
 
     #[test]
-    fn negative_seconds_go_before_2001() {
+    fn i64_min_overflow_is_none() {
+        assert!(apple_epoch_to_utc(i64::MIN).is_none());
+    }
+
+    #[test]
+    fn negative_one_second_before_epoch() {
         let dt = apple_epoch_to_utc(-1).expect("-1 second before Apple epoch");
         assert_eq!(dt.year(), 2000);
+    }
+
+    #[test]
+    fn negative_day_before_epoch() {
+        let dt = apple_epoch_to_utc(-86_400).expect("-1 day before Apple epoch");
+        assert_eq!(dt.year(), 2000);
+        assert_eq!(dt.month(), 12);
+        assert_eq!(dt.day(), 31);
     }
 
     // ── sender_id ────────────────────────────────────────────────────
@@ -115,6 +136,11 @@ mod tests {
     #[test]
     fn email_lowercased() {
         assert_eq!(sender_id("User@Example.COM"), "user@example.com");
+    }
+
+    #[test]
+    fn email_already_lowercase() {
+        assert_eq!(sender_id("hello@test.org"), "hello@test.org");
     }
 
     #[test]
@@ -139,13 +165,11 @@ mod tests {
 
     #[test]
     fn whitespace_only() {
-        // trim() collapses to empty, which is returned as-is.
         assert_eq!(sender_id("   "), "");
     }
 
     #[test]
     fn plus_only_strips_to_empty() {
-        // + with no digits → just +
         assert_eq!(sender_id("+"), "");
     }
 }
