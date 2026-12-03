@@ -6,7 +6,8 @@ Rules for coding agents working in this repository. Read this file before you ch
 
 A local-first macOS OTP retrieval and autofill agent. A Rust native host reads Apple Messages
 (`chat.db`) and Apple Mail (`.emlx`) **read-only**, extracts one OTP with deterministic rules, and a
-Chrome MV3 extension fills the field. `docs/DESIGN.md` is the design (read-only reference).
+Chrome MV3 extension fills the field. `docs/DESIGN.md` and its rendered page `index.html` are the design —
+read both, edit neither.
 
 ## Commands
 
@@ -20,7 +21,11 @@ Run these exactly. They are the same checks the tickets use.
 - TLA+ spec: `./scripts/tlc.sh`
 - Extension: `npm --prefix extension ci && npm --prefix extension test`
 
-Do not run tests with parallel workers; other agents run tests on this machine at the same time.
+The workspace under `crates/`, `scripts/tlc.sh` and `docs/tla/` arrive with the Phase 1 scaffold; `extension/`
+arrives with Phase 2. Until then those commands have nothing to run — that is expected, not a failure.
+
+Run one cargo or npm command at a time. This machine is shared with other agents, so never run a build or a
+test concurrently with theirs. (`cargo test` keeps its default test threads.)
 
 ## Layout
 
