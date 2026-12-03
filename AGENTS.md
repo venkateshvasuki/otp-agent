@@ -21,7 +21,7 @@ Run these exactly. They are the same checks the tickets use.
 - TLA+ spec: `./scripts/tlc.sh`
 - Extension: `npm --prefix extension ci && npm --prefix extension test`
 
-The workspace under `crates/`, `scripts/tlc.sh` and `docs/tla/` arrive with the Phase 1 scaffold; `extension/`
+The `crates/` workspace, `scripts/tlc.sh` and `docs/tla/` arrive with the Phase 1 scaffold; `extension/`
 arrives with Phase 2. Until then those commands have nothing to run — that is expected, not a failure.
 
 Run one cargo or npm command at a time. This machine is shared with other agents, so never run a build or a
