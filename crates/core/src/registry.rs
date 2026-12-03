@@ -40,9 +40,13 @@ fn normalize_host(host: &str) -> String {
     without_port.trim_end_matches('.').to_string()
 }
 
-/// Extract the domain part from an email address.
+/// Extract the domain part from an email address (the last `@` segment).
+/// Returns `None` when the string does not contain `@`.
 fn extract_email_domain(email: &str) -> Option<&str> {
-    email.split('@').nth(1)
+    if !email.contains('@') {
+        return None;
+    }
+    email.rsplit('@').next()
 }
 
 /// A user-editable mapping from website hostnames to sender aliases.
@@ -82,6 +86,12 @@ impl DomainRegistry {
                     .as_str()
                     .ok_or_else(|| RegistryError::InvalidJson("alias must be a string".into()))?;
 
+                if alias_str.trim().is_empty() {
+                    return Err(RegistryError::InvalidJson(
+                        "alias must not be empty or whitespace".into(),
+                    ));
+                }
+
                 let alias_lower = alias_str.to_lowercase();
 
                 if BROAD_ALIASES.contains(&alias_lower.as_str()) {
@@ -117,29 +127,34 @@ impl DomainRegistry {
 
     /// Check whether a sender identifier matches any of the configured aliases.
     ///
-    /// For email addresses the domain is extracted and matched.  A sender
-    /// domain matches an alias when it equals it or is a subdomain of it.
-    /// Non-email senders match by case-insensitive equality or containment.
+    /// `sender` is a bare email address (e.g. `"noreply@example.com"`) or an
+    /// SMS sender ID (e.g. `"Example Security"`).  When `sender` contains `@`,
+    /// the domain is extracted, normalized (case, port, trailing dot), and
+    /// matched only by exact equality or dot-boundary subdomain of the alias.
+    /// For non-email senders the match is case-insensitive containment.
     pub fn alias_matches(sender: &str, aliases: &[String]) -> bool {
         let sender_lower = sender.to_lowercase();
 
-        let candidate = extract_email_domain(&sender_lower)
-            .map(|d| d.to_string())
-            .unwrap_or_else(|| sender_lower.clone());
+        if let Some(domain) = extract_email_domain(&sender_lower) {
+            let normalized = normalize_host(domain);
+            for alias in aliases {
+                let a = alias.as_str();
+                if normalized == a {
+                    return true;
+                }
+                // dot-boundary subdomain: "mail.example.com" ends with ".example.com"
+                if let Some(rest) = normalized.strip_suffix(a) {
+                    if rest.ends_with('.') {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
 
+        // Non-email sender: containment
         for alias in aliases {
-            let a = alias.as_str();
-
-            if candidate == a {
-                return true;
-            }
-
-            if candidate.ends_with(&format!(".{a}")) {
-                return true;
-            }
-
-            // Brand / display-name substring match on the raw sender
-            if sender_lower.contains(a) {
+            if sender_lower.contains(alias.as_str()) {
                 return true;
             }
         }
@@ -231,6 +246,18 @@ mod tests {
     #[test]
     fn load_rejects_empty_aliases() {
         let json = r#"{"domains":{"x.com":[]}}"#;
+        assert!(DomainRegistry::load(json).is_err());
+    }
+
+    #[test]
+    fn load_rejects_empty_string_alias() {
+        let json = r#"{"domains":{"x.com":[""]}}"#;
+        assert!(DomainRegistry::load(json).is_err());
+    }
+
+    #[test]
+    fn load_rejects_whitespace_alias() {
+        let json = r#"{"domains":{"x.com":[" "]}}"#;
         assert!(DomainRegistry::load(json).is_err());
     }
 

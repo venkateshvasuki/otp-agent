@@ -97,6 +97,26 @@ fn email_domain_not_subdomain_of_alias() {
     ));
 }
 
+#[test]
+fn email_domain_rejects_lookalike_domain() {
+    // noreply@evil-example.com must not match alias example.com
+    let aliases = vec!["example.com".to_string()];
+    assert!(!DomainRegistry::alias_matches(
+        "noreply@evil-example.com",
+        &aliases
+    ));
+}
+
+#[test]
+fn email_domain_rejects_alias_in_local_part() {
+    // evil-example@attacker.com must not match alias "example"
+    let aliases = vec!["example".to_string()];
+    assert!(!DomainRegistry::alias_matches(
+        "evil-example@attacker.com",
+        &aliases
+    ));
+}
+
 // -- broad alias rejection ------------------------------------------------
 
 #[test]
