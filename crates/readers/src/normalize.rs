@@ -5,7 +5,7 @@
 use chrono::{DateTime, TimeZone, Utc};
 
 /// Apple Core Foundation absolute reference date: 2001-01-01T00:00:00Z.
-const APPLE_EPOCH_SECONDS: i64 = 978_307_200;
+pub(crate) const APPLE_EPOCH_SECONDS: i64 = 978_307_200;
 
 /// Nanoseconds per second.
 const NANOS_PER_SECOND: i64 = 1_000_000_000;
