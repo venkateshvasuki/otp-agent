@@ -154,6 +154,11 @@ mod tests {
     }
 
     #[test]
+    fn phone_without_plus_strips_dashes() {
+        assert_eq!(sender_id("555-123-4567"), "5551234567");
+    }
+
+    #[test]
     fn phone_with_spaces() {
         assert_eq!(sender_id("  +44 20 7946 0958  "), "+442079460958");
     }
