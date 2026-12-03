@@ -24,10 +24,20 @@ Do not run tests with parallel workers; other agents run tests on this machine a
 
 ## Layout
 
-- Library code lives in `crates/`, one crate per concern: `otp-core`, `otp-readers`, `otp-host`.
-- Binaries live in `crates/host/src/`.
-- Integration tests live in `crates/<crate>/tests/`; unit tests live beside the code under `#[cfg(test)]`.
-- Test fixtures live in `crates/<crate>/tests/fixtures/`.
+- One crate per concern. The directory and the package name differ:
+
+  | Directory | Package | Kind |
+  | --- | --- | --- |
+  | `crates/core` | `otp-core` | library |
+  | `crates/readers` | `otp-readers` | library |
+  | `crates/host` | `otp-host` | binary |
+
+  So a path is `crates/core/src/...` and a command is `cargo test -p otp-core`.
+- Library code lives in each crate's `src/`. The only binary is `crates/host/src/main.rs`; `otp-host` is a
+  binary crate, not library-only. Integration tests live in `crates/<dir>/tests/`; unit tests live beside the
+  code under `#[cfg(test)]`.
+- Test fixtures live in `crates/<dir>/tests/fixtures/`. They are synthetic only — never commit a real OTP, a
+  real message body or any real mail content (design §10).
 - The Chrome extension lives in `extension/`. The TLA+ spec lives in `docs/tla/`.
 - Do not create new crates or features without asking.
 
