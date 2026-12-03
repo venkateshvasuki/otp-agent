@@ -1,0 +1,20 @@
+{
+  "domains": {
+    "accounts.example.com": [
+      "Example",
+      "example.com"
+    ],
+    "login.example.org": [
+      "Example Org",
+      "example.org"
+    ],
+    "mybank.com": [
+      "MyBank",
+      "mybank.com"
+    ],
+    "secure.mybank.com": [
+      "MyBank",
+      "mybank.com"
+    ]
+  }
+}

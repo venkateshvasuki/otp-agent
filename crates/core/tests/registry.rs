@@ -1,0 +1,195 @@
+use otp_core::registry::{DomainRegistry, RegistryError};
+
+// -- fixture loading ------------------------------------------------------
+
+#[test]
+fn load_fixture_registry() {
+    let json = include_str!("fixtures/domains.json");
+    let reg = DomainRegistry::load(json).expect("fixture domains.json must be valid");
+
+    let aliases = reg.lookup("accounts.example.com").unwrap();
+    assert_eq!(aliases, &["example".to_string(), "example.com".to_string()]);
+
+    let aliases = reg.lookup("login.example.org").unwrap();
+    assert_eq!(
+        aliases,
+        &["example org".to_string(), "example.org".to_string()]
+    );
+
+    let aliases = reg.lookup("mybank.com").unwrap();
+    assert_eq!(aliases, &["mybank".to_string(), "mybank.com".to_string()]);
+
+    let aliases = reg.lookup("secure.mybank.com").unwrap();
+    assert_eq!(aliases, &["mybank".to_string(), "mybank.com".to_string()]);
+}
+
+#[test]
+fn fixture_lookup_normalized() {
+    let json = include_str!("fixtures/domains.json");
+    let reg = DomainRegistry::load(json).unwrap();
+
+    // Mixed case
+    assert!(reg.lookup("MyBank.COM").is_some());
+    // Port
+    assert!(reg.lookup("mybank.com:8443").is_some());
+    // Trailing dot
+    assert!(reg.lookup("mybank.com.").is_some());
+}
+
+// -- exact hostname match -------------------------------------------------
+
+#[test]
+fn exact_hostname_match() {
+    let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
+    let reg = DomainRegistry::load(json).unwrap();
+    assert!(reg.lookup("accounts.example.com").is_some());
+}
+
+// -- normalization: trailing dot / port / case ---------------------------
+
+#[test]
+fn trailing_dot_normalized() {
+    let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
+    let reg = DomainRegistry::load(json).unwrap();
+    assert!(reg.lookup("accounts.example.com.").is_some());
+}
+
+#[test]
+fn port_normalized() {
+    let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
+    let reg = DomainRegistry::load(json).unwrap();
+    assert!(reg.lookup("accounts.example.com:443").is_some());
+}
+
+#[test]
+fn case_normalized() {
+    let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
+    let reg = DomainRegistry::load(json).unwrap();
+    assert!(reg.lookup("ACCOUNTS.EXAMPLE.COM").is_some());
+}
+
+// -- subdomain-of-alias match for email domains ---------------------------
+
+#[test]
+fn email_domain_subdomain_of_alias() {
+    let aliases = vec!["example.com".to_string()];
+    assert!(DomainRegistry::alias_matches(
+        "no-reply@mail.example.com",
+        &aliases
+    ));
+}
+
+#[test]
+fn email_domain_equals_alias() {
+    let aliases = vec!["example.com".to_string()];
+    assert!(DomainRegistry::alias_matches(
+        "noreply@example.com",
+        &aliases
+    ));
+}
+
+#[test]
+fn email_domain_not_subdomain_of_alias() {
+    let aliases = vec!["example.com".to_string()];
+    assert!(!DomainRegistry::alias_matches(
+        "noreply@other.com",
+        &aliases
+    ));
+}
+
+#[test]
+fn email_domain_rejects_lookalike_domain() {
+    // noreply@evil-example.com must not match alias example.com
+    let aliases = vec!["example.com".to_string()];
+    assert!(!DomainRegistry::alias_matches(
+        "noreply@evil-example.com",
+        &aliases
+    ));
+}
+
+#[test]
+fn email_domain_rejects_alias_in_local_part() {
+    // evil-example@attacker.com must not match alias "example"
+    let aliases = vec!["example".to_string()];
+    assert!(!DomainRegistry::alias_matches(
+        "evil-example@attacker.com",
+        &aliases
+    ));
+}
+
+// -- broad alias rejection ------------------------------------------------
+
+#[test]
+fn load_rejects_code_alias() {
+    let json = r#"{"domains":{"x.com":["code"]}}"#;
+    let err = DomainRegistry::load(json).unwrap_err();
+    assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
+}
+
+#[test]
+fn load_rejects_login_alias() {
+    let json = r#"{"domains":{"x.com":["login"]}}"#;
+    let err = DomainRegistry::load(json).unwrap_err();
+    assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
+}
+
+#[test]
+fn load_rejects_verify_alias() {
+    let json = r#"{"domains":{"x.com":["verify"]}}"#;
+    let err = DomainRegistry::load(json).unwrap_err();
+    assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
+}
+
+// -- non-email sender matching --------------------------------------------
+
+#[test]
+fn sender_contains_alias() {
+    let aliases = vec!["example".to_string()];
+    assert!(DomainRegistry::alias_matches("Example Security", &aliases));
+}
+
+#[test]
+fn sender_does_not_contain_alias() {
+    let aliases = vec!["example".to_string()];
+    assert!(!DomainRegistry::alias_matches(
+        "Totally Unrelated",
+        &aliases
+    ));
+}
+
+// -- empty / edge cases ---------------------------------------------------
+
+#[test]
+fn empty_registry_loads_and_fails_closed() {
+    let json = r#"{"domains":{}}"#;
+    let reg = DomainRegistry::load(json).unwrap();
+    assert!(reg.lookup("anything.com").is_none());
+}
+
+#[test]
+fn empty_aliases_rejected() {
+    let json = r#"{"domains":{"x.com":[]}}"#;
+    let err = DomainRegistry::load(json).unwrap_err();
+    assert!(matches!(err, RegistryError::InvalidShape(_)));
+}
+
+#[test]
+fn load_rejects_non_string_alias_in_array() {
+    let json = r#"{"domains":{"x.com":["Example", 5]}}"#;
+    let err = DomainRegistry::load(json).unwrap_err();
+    assert!(matches!(err, RegistryError::InvalidShape(_)));
+}
+
+#[test]
+fn unknown_domain_is_none() {
+    let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
+    let reg = DomainRegistry::load(json).unwrap();
+    assert!(reg.lookup("unknown.com").is_none());
+}
+
+#[test]
+fn empty_domain_is_none() {
+    let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
+    let reg = DomainRegistry::load(json).unwrap();
+    assert!(reg.lookup("").is_none());
+}
