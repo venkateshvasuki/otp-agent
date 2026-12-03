@@ -6,7 +6,8 @@ Rules for coding agents working in this repository. Read this file before you ch
 
 A local-first macOS OTP retrieval and autofill agent. A Rust native host reads Apple Messages
 (`chat.db`) and Apple Mail (`.emlx`) **read-only**, extracts one OTP with deterministic rules, and a
-Chrome MV3 extension fills the field. `docs/DESIGN.md` is the design (read-only reference).
+Chrome MV3 extension fills the field. `docs/DESIGN.md` and its rendered page `index.html` are the design —
+read both, edit neither.
 
 ## Commands
 
@@ -20,14 +21,28 @@ Run these exactly. They are the same checks the tickets use.
 - TLA+ spec: `./scripts/tlc.sh`
 - Extension: `npm --prefix extension ci && npm --prefix extension test`
 
-Do not run tests with parallel workers; other agents run tests on this machine at the same time.
+The `crates/` workspace, `scripts/tlc.sh` and `docs/tla/` arrive with the Phase 1 scaffold; `extension/`
+arrives with Phase 2. Until then those commands have nothing to run — that is expected, not a failure.
+
+Run one cargo or npm command at a time. This machine is shared with other agents, so never run a build or a
+test concurrently with theirs. (`cargo test` keeps its default test threads.)
 
 ## Layout
 
-- Library code lives in `crates/`, one crate per concern: `otp-core`, `otp-readers`, `otp-host`.
-- Binaries live in `crates/host/src/`.
-- Integration tests live in `crates/<crate>/tests/`; unit tests live beside the code under `#[cfg(test)]`.
-- Test fixtures live in `crates/<crate>/tests/fixtures/`.
+- One crate per concern. The directory and the package name differ:
+
+  | Directory | Package | Kind |
+  | --- | --- | --- |
+  | `crates/core` | `otp-core` | library |
+  | `crates/readers` | `otp-readers` | library |
+  | `crates/host` | `otp-host` | binary |
+
+  So a path is `crates/core/src/...` and a command is `cargo test -p otp-core`.
+- Library code lives in each crate's `src/`. `otp-host` builds the binary (`crates/host/src/main.rs`);
+  `otp-core` and `otp-readers` are the libraries. Integration tests live in `crates/<dir>/tests/`; unit tests
+  live beside the code under `#[cfg(test)]`.
+- Test fixtures live in `crates/<dir>/tests/fixtures/`. They are synthetic only — never commit a real OTP, a
+  real message body or any real mail content (design §10).
 - The Chrome extension lives in `extension/`. The TLA+ spec lives in `docs/tla/`.
 - Do not create new crates or features without asking.
 
