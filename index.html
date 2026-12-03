@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>macOS OTP Agent — Technical Design and Architecture</title>
+<meta name="description" content="Local-first OTP retrieval and autofill agent for macOS — technical design and architecture.">
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --accent2: #7ee787;
+    --warn: #f0883e;
+    --code-bg: #1c2128;
+    --maxw: 980px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    line-height: 1.65;
+    font-size: 16px;
+  }
+  header.hero {
+    background: linear-gradient(160deg, #101828 0%, #0d1117 70%);
+    border-bottom: 1px solid var(--border);
+    padding: 56px 24px 44px;
+    text-align: center;
+  }
+  header.hero h1 { margin: 0 0 10px; font-size: 2rem; letter-spacing: -0.02em; }
+  header.hero p.meta { color: var(--muted); margin: 4px 0; font-size: 0.95rem; }
+  .badge {
+    display: inline-block; border: 1px solid var(--border); border-radius: 999px;
+    padding: 3px 12px; font-size: 0.8rem; color: var(--accent2); margin: 0 4px;
+    background: rgba(126, 231, 135, 0.08);
+  }
+  .container { max-width: var(--maxw); margin: 0 auto; padding: 32px 24px 80px; }
+  nav.toc {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 18px 24px; margin-bottom: 40px;
+  }
+  nav.toc h2 { margin: 0 0 10px; font-size: 1rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  nav.toc ol { margin: 0; padding-left: 22px; columns: 2; column-gap: 40px; }
+  nav.toc li { margin: 3px 0; }
+  nav.toc a { color: var(--accent); text-decoration: none; }
+  nav.toc a:hover { text-decoration: underline; }
+  h2 { font-size: 1.5rem; margin-top: 56px; border-bottom: 1px solid var(--border); padding-bottom: 8px; letter-spacing: -0.01em; }
+  h3 { font-size: 1.15rem; margin-top: 32px; color: var(--accent); }
+  a { color: var(--accent); }
+  code {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 1px 6px; font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 0.88em;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; font-size: 0.85rem; line-height: 1.55;
+  }
+  pre code { background: none; border: none; padding: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 18px 0; font-size: 0.93rem; }
+  th, td { border: 1px solid var(--border); padding: 9px 13px; text-align: left; vertical-align: top; }
+  th { background: var(--panel); font-weight: 600; }
+  tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+  blockquote {
+    margin: 20px 0; padding: 12px 20px; border-left: 4px solid var(--warn);
+    background: rgba(240, 136, 62, 0.08); border-radius: 0 8px 8px 0;
+  }
+  blockquote p { margin: 6px 0; }
+  ul, ol { padding-left: 26px; }
+  li { margin: 5px 0; }
+  .principles td:first-child { font-weight: 600; color: var(--accent2); white-space: nowrap; }
+  .no li::marker { color: var(--warn); font-weight: 700; }
+  footer { border-top: 1px solid var(--border); color: var(--muted); text-align: center; padding: 24px; font-size: 0.85rem; }
+  @media (max-width: 640px) {
+    nav.toc ol { columns: 1; }
+    header.hero h1 { font-size: 1.5rem; }
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <p class="meta"><span class="badge">local-first</span><span class="badge">no LLM</span><span class="badge">fail closed</span><span class="badge">least privilege</span></p>
+  <h1>macOS OTP Agent</h1>
+  <p class="meta">Technical Design and Architecture — v1.0 (initial release)</p>
+  <p class="meta">Local OTP retrieval &amp; autofill via Apple Messages · Gmail deferred to Phase 4</p>
+</header>
+
+<div class="container">
+
+<nav class="toc">
+  <h2>Contents</h2>
+  <ol>
+    <li><a href="#objective">Project Objective</a></li>
+    <li><a href="#principles">Core Design Principles</a></li>
+    <li><a href="#architecture">Architecture</a></li>
+    <li><a href="#domains">Domain Matching Strategy</a></li>
+    <li><a href="#api">OTP Retrieval API</a></li>
+    <li><a href="#autofill">Browser Autofill Behaviour</a></li>
+    <li><a href="#security">Security Model</a></li>
+    <li><a href="#tech">Technology Decisions</a></li>
+    <li><a href="#roadmap">Implementation Roadmap</a></li>
+    <li><a href="#testing">Testing Requirements</a></li>
+    <li><a href="#acceptance">Acceptance Criteria</a></li>
+    <li><a href="#agent">Instructions to the Coding Agent</a></li>
+  </ol>
+</nav>
+
+<h2 id="objective">1. Project Objective</h2>
+<p>
+  Build a <strong>local-first OTP retrieval and autofill agent</strong> for macOS.
+  The agent runs alongside Google Chrome. When a user visits a website and reaches
+  an OTP verification step, the agent must:
+</p>
+<ol>
+  <li>Detect the OTP input field.</li>
+  <li>Identify the active website and its domain.</li>
+  <li>Retrieve the latest relevant OTP from Apple Messages.</li>
+  <li>Validate that the OTP belongs to the active website.</li>
+  <li>Fill the OTP field automatically.</li>
+  <li>Leave final form submission to the user.</li>
+</ol>
+<p><strong>Initial release sources:</strong> iMessage and SMS via the macOS Messages application.
+<strong>Deferred sources:</strong> Gmail (Phase 4).</p>
+<p><strong>Non-goals:</strong> automatic form submission, general-purpose browser automation,
+cloud coordination, exposure of message history to any component beyond what is needed for OTP extraction.</p>
+
+<h2 id="principles">2. Core Design Principles</h2>
+<table class="principles">
+  <tr><th>Principle</th><th>Meaning in this system</th></tr>
+  <tr><td>Local-first</td><td>All OTP processing happens on the Mac. No messages, OTPs, or authentication data leave the machine.</td></tr>
+  <tr><td>Minimal permissions</td><td>The agent retrieves only the information needed to identify an OTP. The browser extension and any coding agent never see the full message history.</td></tr>
+  <tr><td>Deterministic processing</td><td>No LLM for OTP extraction. Deterministic parsing only: regex, sender matching, timestamps, domain matching, validation rules. An LLM adds latency and attack surface for zero benefit here.</td></tr>
+  <tr><td>Least privilege</td><td>Each component has one responsibility. The extension detects fields and fills them; the Rust service reads Messages and extracts OTPs. Neither accesses the other's data.</td></tr>
+  <tr><td>Fail closed</td><td>If the agent cannot confidently identify <strong>exactly one</strong> valid OTP, it fills nothing. It never guesses between multiple codes.</td></tr>
+</table>
+
+<h2 id="architecture">3. Architecture</h2>
+<p>Four logical components:</p>
+<pre><code>┌─────────────────────┐   Native Messaging    ┌─────────────────────┐
+│  Chrome Extension   │ ───(length-prefixed  ─▶│  Rust Native Host   │
+│  (MV3, isolated     │    JSON on stdio)     │  (single binary)    │
+│   world)            │◀───────────────────── │                     │
+└─────────────────────┘                       └─────────┬───────────┘
+                                                        │ read-only SQLite
+                                                        ▼
+                                              ┌─────────────────────┐
+                                              │  Messages Reader    │
+                                              │  chat.db (SQLite,   │
+                                              │  read-only)         │
+                                              └─────────┬───────────┘
+                                                        │ minimal rows
+                                                        ▼
+                                              ┌─────────────────────┐
+                                              │  OTP Extraction &   │
+                                              │  Matching Engine    │
+                                              │  (deterministic)    │
+                                              └─────────────────────┘</code></pre>
+
+<h3>A. Chrome Extension</h3>
+<p><strong>Technology:</strong> Chrome Extension Manifest V3.</p>
+<p><strong>Responsibilities:</strong></p>
+<ul>
+  <li>Detect OTP input fields (static and dynamically rendered).</li>
+  <li>Identify the current hostname.</li>
+  <li>Request an OTP from the local native host.</li>
+  <li>Fill the matching input field.</li>
+  <li>Support React, Vue, and standard HTML inputs.</li>
+  <li>Handle split (per-character) OTP inputs in a future iteration.</li>
+</ul>
+<p><strong>Constraints:</strong></p>
+<ul>
+  <li>Must <strong>not</strong> access Messages or Gmail directly.</li>
+  <li>Must communicate with the Rust service <strong>only</strong> via Chrome Native Messaging.</li>
+  <li>Must <strong>not</strong> rely on a localhost HTTP server (none is exposed).</li>
+</ul>
+
+<h3>B. Rust Native Host</h3>
+<p><strong>Technology:</strong> Rust.</p>
+<p><strong>Responsibilities:</strong></p>
+<ul>
+  <li>Receive requests from Chrome.</li>
+  <li>Validate request structure and hostname.</li>
+  <li>Query the Messages database (read-only).</li>
+  <li>Extract candidate OTPs.</li>
+  <li>Apply freshness and domain-matching rules.</li>
+  <li>Return exactly one matching OTP, or a structured error.</li>
+</ul>
+<p><strong>Protocol:</strong> stdin/stdout with the Chrome Native Messaging
+length-prefixed JSON framing (4-byte little-endian length prefix followed by UTF-8 JSON).</p>
+<p><strong>Constraints:</strong></p>
+<ul>
+  <li>Must <strong>not</strong> log OTP values or full message contents.</li>
+  <li>Must validate and bound all request parameters before touching the database.</li>
+</ul>
+
+<h3>C. Messages Reader</h3>
+<p><strong>Source:</strong> <code>~/Library/Messages/chat.db</code>, opened in <strong>SQLite read-only mode</strong>.</p>
+<p><strong>Primary tables:</strong> <code>message</code>, <code>handle</code></p>
+<p><strong>Query shape:</strong> a bounded query against recent inbound messages
+(<code>LIMIT</code> + time window), never an open-ended scan.</p>
+<blockquote>
+  <p><strong>Critical implementation detail.</strong> Modern Messages databases may store
+  message content in <code>attributedBody</code> (a typedstream-encoded blob) instead of the
+  <code>text</code> column. The reader <strong>must support both formats</strong> and must not
+  assume every message has a populated <code>text</code> column.</p>
+</blockquote>
+<p><strong>Reader contract:</strong></p>
+<ul>
+  <li>Read inbound messages only; ignore outgoing (<code>is_from_me != 0</code>).</li>
+  <li>Ignore messages outside the configured time window.</li>
+  <li>Extract sender information (<code>handle.uncanonicalized_id</code> / service), timestamps (<code>date</code>, Apple epoch nanoseconds → normalized UTC).</li>
+  <li>Decode plain-text content (<code>text</code>) and attributed-body content (<code>attributedBody</code>).</li>
+  <li>Return only the minimum data required by the OTP extractor: sender, timestamp, decoded text.</li>
+  <li>If a message cannot be decoded safely, <strong>skip it</strong> — never fail the whole query.</li>
+</ul>
+<p><strong>Schema caution:</strong> the chat.db schema varies across macOS versions. Inspect the
+actual schema at startup and test against representative database fixtures; do not hard-code
+column assumptions beyond the documented core.</p>
+
+<h3>D. OTP Extraction and Matching Engine</h3>
+<p>Deterministic rules only. An OTP candidate must satisfy <strong>all</strong> of:</p>
+<ol>
+  <li>The message is recent (within the requested <code>max_age_seconds</code>).</li>
+  <li>The message is inbound.</li>
+  <li>The message contains OTP-related context (keyword or explicit "code" phrasing).</li>
+  <li>The message contains a valid numeric code (4–8 digits).</li>
+  <li>The sender or message content matches the requested website.</li>
+  <li>There is <strong>exactly one</strong> unambiguous candidate.</li>
+</ol>
+<p><strong>Supported OTP lengths:</strong> 4, 5, 6, 7, 8 digits.</p>
+<p><strong>Supported keywords:</strong> <code>OTP</code>, <code>Verification code</code>,
+<code>Security code</code>, <code>Login code</code>, <code>Authentication code</code>,
+<code>One-time password</code>, <code>Passcode</code>.</p>
+<p><strong>Extraction guardrails:</strong></p>
+<ul>
+  <li>Avoid extracting unrelated numbers: phone numbers, dates, transaction IDs, account numbers, currency amounts.</li>
+  <li>If multiple codes appear in a single message, do <strong>not</strong> guess — treat as ambiguous and fail closed.</li>
+</ul>
+
+<h2 id="domains">4. Domain Matching Strategy</h2>
+<p>This is the highest-risk area for false fills, so it is deliberately strict.</p>
+<p><strong>Configuration:</strong> a user-editable domain registry mapping hostnames to known
+sender/brand aliases:</p>
+<pre><code>{
+  "domains": {
+    "accounts.example.com": [
+      "Example",
+      "EXAMPLE"
+    ],
+    "login.example.org": [
+      "Example Org",
+      "EXORG"
+    ]
+  }
+}</code></pre>
+<p><strong>Matching rules:</strong></p>
+<ol>
+  <li>Obtain the hostname from the active browser tab (top-level frame).</li>
+  <li>Normalize the hostname (lowercase, strip trailing dot, drop port).</li>
+  <li>Check for an exact domain match in the configuration.</li>
+  <li>Match configured sender or message aliases against the message sender/content.</li>
+  <li>Reject unrelated messages.</li>
+  <li><strong>Never</strong> use broad aliases such as <code>code</code>, <code>login</code>, or <code>verify</code>.</li>
+</ol>
+<p><strong>Additional constraints:</strong></p>
+<ul>
+  <li>Do not assume a website's brand name equals its SMS sender ID.</li>
+  <li><strong>Never</strong> use the page title or arbitrary page text as the sole source of domain identity.</li>
+  <li>For the initial release, <strong>require an explicit domain-to-sender association</strong> whenever the sender does not itself contain the website domain.</li>
+</ul>
+
+<h2 id="api">5. OTP Retrieval API</h2>
+<p>Simple request–response protocol over Native Messaging.</p>
+<p><strong>Request:</strong></p>
+<pre><code>{
+  "action": "get_otp",
+  "domain": "accounts.example.com",
+  "max_age_seconds": 180,
+  "wait_seconds": 90
+}</code></pre>
+<p><strong>Successful response:</strong></p>
+<pre><code>{
+  "ok": true,
+  "code": "123456",
+  "source": "imessage",
+  "message": "One matching recent code found"
+}</code></pre>
+<p><strong>Unsuccessful response:</strong></p>
+<pre><code>{
+  "ok": false,
+  "code": null,
+  "source": "imessage",
+  "message": "No unique matching OTP found"
+}</code></pre>
+<p><strong>Requirements:</strong></p>
+<ul>
+  <li>Validate all request parameters.</li>
+  <li>Cap maximum wait time and maximum OTP age (server-side limits in the host, regardless of what the extension requests).</li>
+  <li>Return structured errors (see error catalog below).</li>
+  <li>Never return message contents — only the extracted code.</li>
+  <li>Never persist OTPs; never include OTPs in logs.</li>
+</ul>
+<h3>Error catalog</h3>
+<table>
+  <tr><th>Condition</th><th>Response shape</th></tr>
+  <tr><td>Malformed request / unknown action</td><td><code>ok:false</code>, <code>message:"invalid_request"</code></td></tr>
+  <tr><td>Non-HTTP(S) or unconfigurable domain</td><td><code>ok:false</code>, <code>message:"invalid_domain"</code></td></tr>
+  <tr><td>Domain not in registry and no self-identifying sender</td><td><code>ok:false</code>, <code>message:"domain_not_configured"</code></td></tr>
+  <tr><td>DB missing or unreadable</td><td><code>ok:false</code>, <code>message:"messages_db_unavailable"</code></td></tr>
+  <tr><td>Permission denied</td><td><code>ok:false</code>, <code>message:"access_denied"</code></td></tr>
+  <tr><td>No candidate at all</td><td><code>ok:false</code>, <code>message:"no_matching_otp"</code></td></tr>
+  <tr><td>≥2 plausible candidates</td><td><code>ok:false</code>, <code>message:"ambiguous_otp"</code></td></tr>
+  <tr><td>Only expired candidates</td><td><code>ok:false</code>, <code>message:"otp_expired"</code></td></tr>
+  <tr><td>Wait window elapsed with no unique match</td><td><code>ok:false</code>, <code>message:"timeout"</code></td></tr>
+</table>
+
+<h2 id="autofill">6. Browser Autofill Behaviour</h2>
+<p><strong>Field detection uses:</strong></p>
+<ul>
+  <li><code>autocomplete="one-time-code"</code></li>
+  <li>Input names, input IDs, placeholder text</li>
+  <li>Accessible labels</li>
+  <li>Relevant input attributes</li>
+</ul>
+<p><strong>Dynamic forms:</strong> a <code>MutationObserver</code> watches for OTP fields rendered
+after page load (React/Vue portals, delayed forms).</p>
+<p><strong>When an OTP field is detected:</strong></p>
+<ol>
+  <li>Obtain the active hostname (top-level frame).</li>
+  <li>Request an OTP from the native host.</li>
+  <li>Wait for the response.</li>
+  <li>Validate the returned code.</li>
+  <li>Fill the input.</li>
+  <li>Dispatch the appropriate <code>input</code> and <code>change</code> events (so React/Vue controlled inputs see the value).</li>
+  <li><strong>Do not submit the form.</strong></li>
+</ol>
+<p><strong>Behavioural rules:</strong></p>
+<ul>
+  <li>Do <strong>not</strong> overwrite an input the user has already populated.</li>
+  <li>Do <strong>not</strong> issue a new OTP request on every DOM mutation — use a cooldown and track the current in-flight request.</li>
+  <li>If the user navigates to another domain, cancel or invalidate the previous request.</li>
+  <li>Fill only same-origin (or explicitly validated) frames; do not fill cross-origin frames by default.</li>
+</ul>
+
+<h2 id="security">7. Security Model</h2>
+<p>Security is a core requirement.</p>
+
+<h3>Messages database</h3>
+<ul>
+  <li>Open SQLite in <strong>read-only mode</strong>; never modify chat.db.</li>
+  <li>Never copy the database file elsewhere.</li>
+  <li>Query only recent inbound messages (bounded).</li>
+  <li>Never expose the database to Chrome or to any debug interface.</li>
+</ul>
+
+<h3>OTP handling</h3>
+<ul>
+  <li>No OTPs on disk, ever.</li>
+  <li>No OTPs in logs, ever.</li>
+  <li>No OTPs exposed through debugging interfaces.</li>
+  <li>OTPs live in memory only for the duration of a single request.</li>
+  <li>Reject expired codes; reject ambiguous results.</li>
+</ul>
+
+<h3>Browser</h3>
+<ul>
+  <li>Native Messaging only; <strong>no network-accessible API</strong> on localhost.</li>
+  <li>Native host manifest restricted to the installed extension ID.</li>
+  <li>Fill OTP fields only; never auto-submit login forms.</li>
+</ul>
+
+<h3>Website validation</h3>
+<ul>
+  <li>Accept only <code>http://</code> and <code>https://</code> pages.</li>
+  <li>Validate the hostname before requesting an OTP.</li>
+  <li>Never substitute an iframe's hostname for the top-level domain without explicit validation.</li>
+  <li>Do not fill OTPs into cross-origin frames by default.</li>
+</ul>
+
+<h3>macOS permissions</h3>
+<ul>
+  <li>Reading <code>~/Library/Messages/chat.db</code> may require <strong>Full Disk Access</strong> for the host binary (or its parent app/terminal context).</li>
+  <li>Document the required permission setup in the README; provide a menu-bar status indicator (Phase 5).</li>
+  <li>Never disable SIP or reduce macOS security settings to make this work.</li>
+</ul>
+
+<h2 id="tech">8. Technology Decisions</h2>
+<table>
+  <tr><th>Component</th><th>Technology</th><th>Reason</th></tr>
+  <tr><td>Core service</td><td>Rust</td><td>Memory safety, low resource usage, single static binary</td></tr>
+  <tr><td>Database</td><td>SQLite (read-only)</td><td>Native Messages storage</td></tr>
+  <tr><td>Browser</td><td>Chrome MV3</td><td>Browser integration with least-privilege extension model</td></tr>
+  <tr><td>Communication</td><td>Native Messaging</td><td>No exposed localhost server</td></tr>
+  <tr><td>OTP extraction</td><td>Regex + deterministic rules</td><td>No LLM dependency; fast, auditable, offline</td></tr>
+  <tr><td>Background execution</td><td>macOS LaunchAgent (only if needed)</td><td>Persistent local service</td></tr>
+</table>
+<p class="no"><strong>Explicitly excluded:</strong> LangChain, LangGraph, Python runtime, cloud
+infrastructure, remote databases, external LLM APIs, a general-purpose browser agent.</p>
+<p><strong>Guiding constraint:</strong> keep the system small.</p>
+
+<h2 id="roadmap">9. Implementation Roadmap</h2>
+
+<h3>Phase 1 — Reliable iMessage Retrieval</h3>
+<ul>
+  <li>Read-only SQLite access to chat.db.</li>
+  <li><code>text</code> extraction.</li>
+  <li><code>attributedBody</code> extraction (typedstream decoding).</li>
+  <li>Sender identification.</li>
+  <li>Timestamp normalization (Apple epoch → UTC).</li>
+  <li>OTP keyword detection.</li>
+  <li>Numeric code extraction (4–8 digits).</li>
+  <li>Domain and sender matching against the registry.</li>
+  <li>Unit tests using synthetic messages/fixtures.</li>
+  <li><strong>A CLI command for testing OTP retrieval, independent of Chrome.</strong></li>
+</ul>
+
+<h3>Phase 2 — Chrome Integration</h3>
+<ul>
+  <li>Native Messaging host + manifest (extension-ID-pinned).</li>
+  <li>Chrome extension: OTP field detection, domain extraction, automatic OTP requests, autofill with React/Vue event synthesis, dynamic form support, error handling.</li>
+  <li>Test against standard-HTML and React-controlled OTP forms.</li>
+</ul>
+
+<h3>Phase 3 — Reliability</h3>
+<ul>
+  <li>Duplicate message handling (same code sent twice).</li>
+  <li>Multiple-candidate disambiguation (or safe rejection).</li>
+  <li>Expired OTP rejection.</li>
+  <li>Request cancellation on navigation.</li>
+  <li>Retry/backoff handling.</li>
+  <li>Better sender configuration UX.</li>
+  <li>Split OTP input support (one digit per box).</li>
+  <li>Improved attributed-body decoding coverage.</li>
+</ul>
+
+<h3>Phase 4 — Gmail</h3>
+<ul>
+  <li>Second source reader using Gmail API with <strong>read-only OAuth</strong> scope.</li>
+  <li>The Gmail reader follows the same domain-matching, freshness, ambiguity, and privacy rules as the Messages reader.</li>
+  <li>Source readers stay independent behind a common trait/interface.</li>
+</ul>
+
+<h3>Phase 5 — macOS Menu-Bar UI</h3>
+<p>Small menu-bar application showing:</p>
+<ul>
+  <li>Agent running / stopped</li>
+  <li>Messages access status</li>
+  <li>Gmail access status</li>
+  <li>Chrome connection status</li>
+  <li>Configured domain aliases</li>
+  <li>Recent retrieval status</li>
+</ul>
+<p><strong>Never display OTPs in the activity history.</strong></p>
+
+<h2 id="testing">10. Testing Requirements</h2>
+<p>Unit and integration tests (synthetic data only — <strong>never real OTPs in fixtures</strong>):</p>
+<table>
+  <tr><th>#</th><th>Case</th></tr>
+  <tr><td>1</td><td>Valid six-digit OTP</td></tr>
+  <tr><td>2</td><td>Four-digit OTP</td></tr>
+  <tr><td>3</td><td>Eight-digit OTP</td></tr>
+  <tr><td>4</td><td>OTP with surrounding text</td></tr>
+  <tr><td>5</td><td>Message without OTP context</td></tr>
+  <tr><td>6</td><td>Message with multiple numeric codes</td></tr>
+  <tr><td>7</td><td>Expired OTP</td></tr>
+  <tr><td>8</td><td>Future timestamp</td></tr>
+  <tr><td>9</td><td>Outgoing message</td></tr>
+  <tr><td>10</td><td>Unrelated sender</td></tr>
+  <tr><td>11</td><td>Domain mismatch</td></tr>
+  <tr><td>12</td><td>Configured sender alias</td></tr>
+  <tr><td>13</td><td>Duplicate messages</td></tr>
+  <tr><td>14</td><td>Empty message body</td></tr>
+  <tr><td>15</td><td>Malformed attributed body</td></tr>
+  <tr><td>16</td><td>Multiple matching OTP messages</td></tr>
+  <tr><td>17</td><td>Missing Messages database</td></tr>
+  <tr><td>18</td><td>Permission denied</td></tr>
+  <tr><td>19</td><td>Chrome Native Messaging errors</td></tr>
+</table>
+<p>Additionally: representative chat.db fixtures for at least one modern macOS schema where
+<code>text</code> is null and content lives in <code>attributedBody</code>.</p>
+
+<h2 id="acceptance">11. Acceptance Criteria</h2>
+<p>The first release is complete when:</p>
+<ol>
+  <li>The Rust service can retrieve a recent OTP from Messages.</li>
+  <li>It can identify the sender and timestamp.</li>
+  <li>It can match the OTP to a configured website.</li>
+  <li>It rejects ambiguous and expired codes.</li>
+  <li>Chrome detects an OTP field.</li>
+  <li>Chrome requests the OTP through Native Messaging.</li>
+  <li>Chrome fills the correct input.</li>
+  <li>The login form is <strong>not</strong> automatically submitted.</li>
+  <li><strong>No OTP is written to logs or persistent storage.</strong></li>
+  <li>The implementation works without any external service.</li>
+</ol>
+
+<h2 id="agent">12. Instructions to the Coding Agent</h2>
+<p>Before implementation:</p>
+<ol>
+  <li>Inspect the repository and current code.</li>
+  <li>Review the existing Rust implementation.</li>
+  <li>Identify correctness and security issues.</li>
+  <li>Propose a short implementation plan.</li>
+  <li>Implement in small, testable steps.</li>
+</ol>
+<p><strong>Constraints:</strong></p>
+<ul>
+  <li>Do not rewrite working components without a clear reason.</li>
+  <li>Do not assume the Messages database schema is identical across macOS versions — inspect the schema and test against representative database fixtures.</li>
+  <li>Prioritize reliable message decoding and sender/domain matching over adding more features.</li>
+</ul>
+<p><strong>Target:</strong> a reliable, minimal, local macOS utility — not a general-purpose autonomous agent.</p>
+
+</div>
+
+<footer>
+  macOS OTP Agent — Technical Design v1.0 · Local-first · Deterministic · Fail closed
+</footer>
+
+</body>
+</html>
