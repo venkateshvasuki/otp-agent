@@ -13,8 +13,10 @@ const BROAD_ALIASES: &[&str] = &[
 /// Errors that can occur while loading the domain registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RegistryError {
-    /// The JSON is malformed or does not match the expected shape.
+    /// The JSON text is malformed.
     InvalidJson(String),
+    /// The JSON is valid but does not match the expected shape.
+    InvalidShape(String),
     /// An alias is a reserved broad word.
     BroadAliasRejected(String),
 }
@@ -23,12 +25,15 @@ impl std::fmt::Display for RegistryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RegistryError::InvalidJson(msg) => write!(f, "invalid registry JSON: {msg}"),
+            RegistryError::InvalidShape(msg) => write!(f, "invalid registry shape: {msg}"),
             RegistryError::BroadAliasRejected(alias) => {
                 write!(f, "broad alias rejected: {alias}")
             }
         }
     }
 }
+
+impl std::error::Error for RegistryError {}
 
 /// Normalize a hostname: lowercase, strip trailing dot, drop port.
 fn normalize_host(host: &str) -> String {
@@ -69,7 +74,11 @@ impl DomainRegistry {
         let domains_obj = parsed
             .get("domains")
             .and_then(|v| v.as_object())
-            .ok_or_else(|| RegistryError::InvalidJson("missing top-level 'domains' key".into()))?;
+            .ok_or_else(|| {
+                RegistryError::InvalidShape(
+                    "missing or not an object: top-level 'domains' key".into(),
+                )
+            })?;
 
         let mut domains: HashMap<String, Vec<String>> = HashMap::new();
 
@@ -77,43 +86,44 @@ impl DomainRegistry {
             let normalized_key = normalize_host(key);
 
             let aliases = val.as_array().ok_or_else(|| {
-                RegistryError::InvalidJson(format!("aliases for '{key}' must be an array"))
+                RegistryError::InvalidShape(format!("aliases for '{key}' must be an array"))
             })?;
 
             let mut normalized_aliases: Vec<String> = Vec::new();
             for alias in aliases {
                 let alias_str = alias
                     .as_str()
-                    .ok_or_else(|| RegistryError::InvalidJson("alias must be a string".into()))?;
+                    .ok_or_else(|| RegistryError::InvalidShape("alias must be a string".into()))?;
 
-                if alias_str.trim().is_empty() {
-                    return Err(RegistryError::InvalidJson(
+                let alias_trimmed = alias_str.trim();
+                if alias_trimmed.is_empty() {
+                    return Err(RegistryError::InvalidShape(
                         "alias must not be empty or whitespace".into(),
                     ));
                 }
 
-                let alias_lower = alias_str.to_lowercase();
+                let alias_lower = alias_trimmed.to_lowercase();
 
                 if BROAD_ALIASES.contains(&alias_lower.as_str()) {
-                    return Err(RegistryError::BroadAliasRejected(alias_str.to_string()));
+                    return Err(RegistryError::BroadAliasRejected(alias_trimmed.to_string()));
                 }
 
                 normalized_aliases.push(alias_lower);
             }
 
             if normalized_aliases.is_empty() {
-                return Err(RegistryError::InvalidJson(format!(
+                return Err(RegistryError::InvalidShape(format!(
                     "domain '{key}' has no aliases"
                 )));
             }
 
-            domains.insert(normalized_key, normalized_aliases);
-        }
+            if normalized_key.is_empty() {
+                return Err(RegistryError::InvalidShape(format!(
+                    "domain key '{key}' normalizes to empty"
+                )));
+            }
 
-        if domains.is_empty() {
-            return Err(RegistryError::InvalidJson(
-                "registry must have at least one domain".into(),
-            ));
+            domains.insert(normalized_key, normalized_aliases);
         }
 
         Ok(DomainRegistry { domains })
@@ -132,20 +142,27 @@ impl DomainRegistry {
     /// the domain is extracted, normalized (case, port, trailing dot), and
     /// matched only by exact equality or dot-boundary subdomain of the alias.
     /// For non-email senders the match is case-insensitive containment.
+    ///
+    /// Aliases are compared case-insensitively; callers may pass mixed-case
+    /// aliases and they will still match correctly.
     pub fn alias_matches(sender: &str, aliases: &[String]) -> bool {
         let sender_lower = sender.to_lowercase();
 
         if let Some(domain) = extract_email_domain(&sender_lower) {
             let normalized = normalize_host(domain);
             for alias in aliases {
-                let a = alias.as_str();
-                if normalized == a {
+                let a_lower = alias.to_lowercase();
+                if normalized == a_lower {
                     return true;
                 }
                 // dot-boundary subdomain: "mail.example.com" ends with ".example.com"
-                if let Some(rest) = normalized.strip_suffix(a) {
-                    if rest.ends_with('.') {
-                        return true;
+                // Only dot-bearing aliases match via suffix to avoid a
+                // dotless alias like "com" becoming a TLD wildcard.
+                if a_lower.contains('.') {
+                    if let Some(rest) = normalized.strip_suffix(&a_lower) {
+                        if rest.ends_with('.') {
+                            return true;
+                        }
                     }
                 }
             }
@@ -154,7 +171,7 @@ impl DomainRegistry {
 
         // Non-email sender: containment
         for alias in aliases {
-            if sender_lower.contains(alias.as_str()) {
+            if sender_lower.contains(&alias.to_lowercase()) {
                 return true;
             }
         }

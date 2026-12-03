@@ -160,17 +160,24 @@ fn sender_does_not_contain_alias() {
 // -- empty / edge cases ---------------------------------------------------
 
 #[test]
-fn empty_registry_rejected() {
+fn empty_registry_loads_and_fails_closed() {
     let json = r#"{"domains":{}}"#;
-    let err = DomainRegistry::load(json).unwrap_err();
-    assert!(matches!(err, RegistryError::InvalidJson(_)));
+    let reg = DomainRegistry::load(json).unwrap();
+    assert!(reg.lookup("anything.com").is_none());
 }
 
 #[test]
 fn empty_aliases_rejected() {
     let json = r#"{"domains":{"x.com":[]}}"#;
     let err = DomainRegistry::load(json).unwrap_err();
-    assert!(matches!(err, RegistryError::InvalidJson(_)));
+    assert!(matches!(err, RegistryError::InvalidShape(_)));
+}
+
+#[test]
+fn load_rejects_non_string_alias_in_array() {
+    let json = r#"{"domains":{"x.com":["Example", 5]}}"#;
+    let err = DomainRegistry::load(json).unwrap_err();
+    assert!(matches!(err, RegistryError::InvalidShape(_)));
 }
 
 #[test]
