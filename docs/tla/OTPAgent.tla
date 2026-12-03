@@ -5,7 +5,7 @@
 (* States track one request: from idle through reading both sources,       *)
 (* merging candidates, and producing exactly one code or an error.         *)
 (* Eleven invariants encode the design's fail-closed, read-only,           *)
-(* deterministic, domain-bound, no-retention, and privacy guarantees.      *)
+(* deterministic, domain-bound, no-retention, no-logging, and privacy     *)
 (* Four of these (I-1 NoOtpOnDisk, I-4 NoAutoSubmit, I-5 NoSourceWrites,   *)
 (* I-10 NoOTPInLog) are structural frame guarantees that this protocol     *)
 (* model cannot falsify on its own; the implementation must also uphold    *)
