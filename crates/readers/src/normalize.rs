@@ -7,9 +7,12 @@ use chrono::{DateTime, TimeZone, Utc};
 /// Apple Core Foundation absolute reference date: 2001-01-01T00:00:00Z.
 const APPLE_EPOCH_SECONDS: i64 = 978_307_200;
 
+/// Nanoseconds per second.
+const NANOS_PER_SECOND: i64 = 1_000_000_000;
+
 /// Seconds-vs-nanoseconds magnitude threshold.
 /// Values above this are treated as nanoseconds; values at-or-below as seconds.
-const NS_THRESHOLD: i64 = 10_000_000_000;
+const NS_THRESHOLD: i64 = 10 * NANOS_PER_SECOND;
 
 /// Converts an Apple-epoch timestamp to a UTC [`DateTime`].
 ///
@@ -18,7 +21,7 @@ const NS_THRESHOLD: i64 = 10_000_000_000;
 /// values above that are treated as nanoseconds.
 pub fn apple_epoch_to_utc(raw: i64) -> Option<DateTime<Utc>> {
     let seconds_since_apple_epoch = if raw > NS_THRESHOLD {
-        raw.checked_div(1_000_000_000)?
+        raw.checked_div(NANOS_PER_SECOND)?
     } else {
         raw
     };
