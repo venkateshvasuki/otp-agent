@@ -3,17 +3,17 @@ use std::str::FromStr;
 use strum::IntoEnumIterator;
 
 /// Every message string from DESIGN.md §5 must match exactly.
-const CATALOG: &[(&str, OtpError)] = &[
-    ("invalid_request", OtpError::InvalidRequest),
-    ("invalid_domain", OtpError::InvalidDomain),
-    ("domain_not_configured", OtpError::DomainNotConfigured),
-    ("messages_db_unavailable", OtpError::MessagesDbUnavailable),
-    ("mail_unavailable", OtpError::MailUnavailable),
-    ("access_denied", OtpError::AccessDenied),
-    ("no_matching_otp", OtpError::NoMatchingOtp),
-    ("ambiguous_otp", OtpError::AmbiguousOtp),
-    ("otp_expired", OtpError::OtpExpired),
-    ("timeout", OtpError::Timeout),
+const CATALOG: &[&str] = &[
+    "invalid_request",
+    "invalid_domain",
+    "domain_not_configured",
+    "messages_db_unavailable",
+    "mail_unavailable",
+    "access_denied",
+    "no_matching_otp",
+    "ambiguous_otp",
+    "otp_expired",
+    "timeout",
 ];
 
 #[test]
@@ -27,7 +27,9 @@ fn error_catalog_has_exactly_ten_entries() {
 
 #[test]
 fn every_catalog_string_matches_design_s5() {
-    for &(design, ref variant) in CATALOG {
+    for &design in CATALOG {
+        let variant = OtpError::from_str(design)
+            .unwrap_or_else(|e| panic!("FromStr failed for {design}: {e}"));
         assert_eq!(
             variant.to_string(),
             design,
@@ -43,10 +45,11 @@ fn every_catalog_string_matches_design_s5() {
 
 #[test]
 fn every_variant_roundtrips_via_from_str() {
-    for &(design, ref variant) in CATALOG {
-        let parsed = OtpError::from_str(design)
+    for variant in OtpError::iter() {
+        let design = variant.to_string();
+        let parsed = OtpError::from_str(&design)
             .unwrap_or_else(|e| panic!("FromStr failed for {design}: {e}"));
-        assert_eq!(parsed, *variant, "FromStr roundtrip mismatch for {design}");
+        assert_eq!(parsed, variant, "FromStr roundtrip mismatch for {design}");
     }
 }
 
@@ -60,8 +63,9 @@ fn bogus_string_is_rejected() {
 
 #[test]
 fn serde_serializes_using_catalog_strings() {
-    for &(design, ref variant) in CATALOG {
-        let json = serde_json::to_string(variant)
+    for design in CATALOG {
+        let variant = OtpError::from_str(design).unwrap();
+        let json = serde_json::to_string(&variant)
             .unwrap_or_else(|e| panic!("Serialize failed for {design}: {e}"));
         let expected = format!("\"{design}\"");
         assert_eq!(
@@ -71,18 +75,25 @@ fn serde_serializes_using_catalog_strings() {
         let deserialized: OtpError = serde_json::from_str(&json)
             .unwrap_or_else(|e| panic!("Deserialize failed for {design}: {e}"));
         assert_eq!(
-            deserialized, *variant,
+            deserialized, variant,
             "Deserialize roundtrip failed for {design}"
         );
     }
 }
 
 #[test]
-fn non_exhaustive_is_detectable_outside() {
-    // OtpError is #[non_exhaustive] — external code cannot exhaustively match.
-    // This test only confirms the type is usable.
-    let err = OtpError::Timeout;
-    assert_eq!(err.message(), "timeout");
+fn serde_rejects_unknown_error_string() {
+    let result: Result<OtpError, _> = serde_json::from_str("\"not_an_error\"");
+    assert!(
+        result.is_err(),
+        "Unknown error string must fail deserialization"
+    );
+
+    let result: Result<OtpError, _> = serde_json::from_str("\"INVALID_REQUEST\"");
+    assert!(
+        result.is_err(),
+        "Wrong-case string must fail deserialization"
+    );
 }
 
 #[test]
