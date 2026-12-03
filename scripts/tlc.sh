@@ -23,9 +23,9 @@ if [ ! -f "$JAR" ]; then
   echo "==> Verifying SHA-256 ..."
   ACTUAL_SHA256=$(shasum -a 256 "${JAR}.part" | cut -d' ' -f1)
   if [ "$ACTUAL_SHA256" != "$TLA2TOOLS_SHA256" ]; then
-    echo "SHA-256 mismatch!"
-    echo "  expected: $TLA2TOOLS_SHA256"
-    echo "  actual:   $ACTUAL_SHA256"
+    echo "SHA-256 mismatch!" >&2
+    echo "  expected: $TLA2TOOLS_SHA256" >&2
+    echo "  actual:   $ACTUAL_SHA256" >&2
     exit 1
   fi
   mv "${JAR}.part" "$JAR"
