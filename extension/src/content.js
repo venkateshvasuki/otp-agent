@@ -18,6 +18,9 @@ async function tryAutofill() {
     return;
   }
 
+  // Re-check the field is still empty and in the DOM after the await.
+  if (!firstEmpty.isConnected || firstEmpty.value !== "") return;
+
   if (!validateOTPCode(response.code)) return;
 
   fillOTPField(firstEmpty, response.code);

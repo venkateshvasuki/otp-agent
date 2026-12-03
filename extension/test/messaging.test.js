@@ -53,7 +53,5 @@ describe("requestOTP", () => {
 
     const call = chrome.runtime.sendNativeMessage.mock.calls[0];
     expect(call[1].domain).toBe("login.example.com");
-    expect(call[1].domain).not.toContain("/");
-    expect(call[1].domain).not.toContain(":");
   });
 });
