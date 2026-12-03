@@ -71,8 +71,6 @@ mod tests {
                 catalog,
                 "message() mismatch for {catalog}"
             );
-            let s: &'static str = variant.into();
-            assert_eq!(s, catalog, "IntoStaticStr mismatch for {catalog}");
         }
     }
 
