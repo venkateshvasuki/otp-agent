@@ -5,8 +5,11 @@
 (* States track one request: from idle through reading both sources,       *)
 (* merging candidates, and producing exactly one code or an error.         *)
 (* Eleven invariants encode the design's fail-closed, read-only,           *)
-(* deterministic, domain-bound, no-logging, no-retention, and privacy      *)
-(* guarantees.                                                             *)
+(* deterministic, domain-bound, no-retention, and privacy guarantees.      *)
+(* Four of these (I-1 NoOtpOnDisk, I-4 NoAutoSubmit, I-5 NoSourceWrites,   *)
+(* I-10 NoOTPInLog) are structural frame guarantees that this protocol     *)
+(* model cannot falsify on its own; the implementation must also uphold    *)
+(* them through safe-Rust rules, no-OTP-in-log rules, and read-only APIs.  *)
 (***************************************************************************)
 
 EXTENDS Naturals, Sequences, FiniteSets, TLC
@@ -18,8 +21,6 @@ EXTENDS Naturals, Sequences, FiniteSets, TLC
 CONSTANTS
     \* Available source readers.
     Sources,
-    \* Possible candidate counts per source (0, 1, or 2 for ambiguity).
-    MaxCandidates,
     \* OTP codes in scope (non-empty strings for success; NULL for absent).
     Codes,
     \* Domains.
@@ -27,7 +28,6 @@ CONSTANTS
 
 ASSUME Sources /= {}
 ASSUME Cardinality(Sources) = 2
-ASSUME MaxCandidates = {0, 1, 2}
 
 (***************************************************************************)
 (* Variables.                                                              *)
@@ -52,26 +52,6 @@ vars == <<phase, source_state, candidates, merged, result_code, result_ok,
           requested_domain, log_has_otp>>
 
 (***************************************************************************)
-(* Lifecycle phases.                                                       *)
-(***************************************************************************)
-
-Phases == {"idle", "received", "reading", "merging", "complete", "error"}
-
-ErrorMessages == {
-    "NONE",
-    "invalid_request",
-    "invalid_domain",
-    "domain_not_configured",
-    "messages_db_unavailable",
-    "mail_unavailable",
-    "access_denied",
-    "no_matching_otp",
-    "ambiguous_otp",
-    "otp_expired",
-    "timeout"
-}
-
-(***************************************************************************)
 (* Initial state.                                                          *)
 (***************************************************************************)
 
@@ -92,8 +72,6 @@ Init ==
 (***************************************************************************)
 (* Helpers.                                                                *)
 (***************************************************************************)
-
-CodeValue(c) == c /= "NULL"
 
 CandidateSetOk(cset) == Cardinality(cset) = 1
 
@@ -162,10 +140,11 @@ SourceUnavailable(source) ==
                     result_error, disk_has_otp, auto_submitted, source_written,
                     requested_domain, log_has_otp>>
 
-\* Both sources have reported (done or unavailable) — begin merge.
+\* Both sources have reported (done or unavailable), at least one done — begin merge.
 BeginMerge ==
     /\ phase = "reading"
     /\ \A s \in Sources: source_state[s] \in {"done", "unavailable"}
+    /\ \E s \in Sources: source_state[s] = "done"
     /\ phase' = "merging"
     /\ merged' = UNION {candidates[s] : s \in Sources}
     /\ UNCHANGED <<source_state, candidates, result_code, result_ok,
@@ -292,6 +271,7 @@ Spec == Init /\ [][Next]_vars
 (***************************************************************************)
 
 \* I-1: No OTP ever hits the disk.
+\* Structural frame guarantee — this protocol model cannot falsify it.
 NoOtpOnDisk == disk_has_otp = FALSE
 
 \* I-2: At most one code is returned. Pre-terminal phases (idle, received,
@@ -307,9 +287,11 @@ NoAmbiguousReturn ==
     ~(result_ok = TRUE /\ Cardinality(merged) > 1)
 
 \* I-4: No auto-submit ever.
+\* Structural frame guarantee — this protocol model cannot falsify it.
 NoAutoSubmit == auto_submitted = FALSE
 
 \* I-5: Read-only sources — never write to chat.db or Mail store.
+\* Structural frame guarantee — this protocol model cannot falsify it.
 NoSourceWrites == source_written = FALSE
 
 \* I-6: Each source is independent — a source-level error only fires when
@@ -336,6 +318,7 @@ DomainBound ==
     )
 
 \* I-10: No OTP in log — no OTP value is ever recorded in a log.
+\* Structural frame guarantee — this protocol model cannot falsify it.
 NoOTPInLog == log_has_otp = FALSE
 
 \* I-11: No retention — once the system returns to idle, no code is held.
