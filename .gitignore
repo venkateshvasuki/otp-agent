@@ -1,0 +1,12 @@
+# Rust
+target/
+
+# TLA+ cache
+.tla-cache/
+
+# TLC runtime artifacts
+docs/tla/OTPAgent_TTrace_*
+docs/tla/states/
+
+# macOS
+.DS_Store
