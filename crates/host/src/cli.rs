@@ -5,7 +5,6 @@
 
 /// Parsed CLI arguments.
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct CliArgs {
     pub domain: String,
     pub max_age_seconds: u64,

@@ -14,10 +14,57 @@ pub struct OtpRequest {
 }
 
 /// A successful response carrying exactly one OTP.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct OtpResponse {
     pub ok: bool,
     pub code: Option<String>,
     pub source: Option<String>,
     pub message: String,
+}
+
+impl std::fmt::Debug for OtpResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OtpResponse")
+            .field("ok", &self.ok)
+            .field("code", &self.code.as_ref().map(|_| "***"))
+            .field("source", &self.source)
+            .field("message", &self.message)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_masks_otp_code() {
+        let resp = OtpResponse {
+            ok: true,
+            code: Some("123456".into()),
+            source: Some("messages".into()),
+            message: "ok".into(),
+        };
+        let debugged = format!("{:?}", resp);
+        assert_eq!(
+            debugged,
+            "OtpResponse { ok: true, code: Some(\"***\"), source: Some(\"messages\"), message: \"ok\" }",
+        );
+        assert!(
+            !debugged.contains("123456"),
+            "Debug leaked a code: {debugged}"
+        );
+
+        let none_resp = OtpResponse {
+            ok: false,
+            code: None,
+            source: None,
+            message: "invalid_request".into(),
+        };
+        let none_debugged = format!("{:?}", none_resp);
+        assert_eq!(
+            none_debugged,
+            "OtpResponse { ok: false, code: None, source: None, message: \"invalid_request\" }",
+        );
+    }
 }
