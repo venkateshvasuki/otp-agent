@@ -8,26 +8,23 @@ fn db_path() -> String {
     concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/chat_text.db").to_owned()
 }
 
-/// The fixture has 9 rows: 4 recent inbound with text, 1 outbound,
-/// 1 NULL text, 2 old, 2 from unusual handles.
-/// With a 365-day window, we expect those 6 recent inbound native-text rows.
-#[test]
-fn messages_filters_inbound_only() {
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
-    for m in &msgs {
-        assert!(m.body != "Thanks!", "outbound 'Thanks!' should be excluded");
-    }
-}
+/// The fixture has 12 rows: 5 recent inbound with text, 1 outbound,
+/// 1 NULL text, 2 old, 2 unusual handles, plus 3 NULL/edge case rows
+/// for skip-on-bad-row testing.
+/// With a 365-day window, we expect 7 recent native-text rows
+/// (5 original + 2 edge-case rows that resolve correctly).
 
 #[test]
 fn messages_excludes_outbound() {
+    #[allow(clippy::unwrap_used)]
     let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
     let thanks = msgs.iter().find(|m| m.body == "Thanks!");
     assert!(thanks.is_none(), "outbound message must be excluded");
 }
 
 #[test]
-fn messages_excludes_null_text() {
+fn messages_null_text_excluded() {
+    #[allow(clippy::unwrap_used)]
     let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
     let nulls = msgs.iter().filter(|m| m.body.is_empty());
     assert_eq!(nulls.count(), 0, "NULL text rows must be excluded");
@@ -35,6 +32,7 @@ fn messages_excludes_null_text() {
 
 #[test]
 fn messages_time_window_filters_out_old_messages() {
+    #[allow(clippy::unwrap_used)]
     let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
     let old_codes = msgs
         .iter()
@@ -44,6 +42,7 @@ fn messages_time_window_filters_out_old_messages() {
 
 #[test]
 fn messages_short_window_returns_empty() {
+    #[allow(clippy::unwrap_used)]
     let msgs = messages::query_messages(&db_path(), 3600).unwrap();
     assert!(
         msgs.is_empty(),
@@ -73,6 +72,7 @@ fn messages_unreadable_db_returns_error() {
 
 #[test]
 fn messages_service_is_imessage_for_imessage_rows() {
+    #[allow(clippy::unwrap_used)]
     let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
     let imsg = msgs
         .iter()
@@ -83,6 +83,7 @@ fn messages_service_is_imessage_for_imessage_rows() {
 
 #[test]
 fn messages_service_is_sms_for_sms_rows() {
+    #[allow(clippy::unwrap_used)]
     let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
     let sms = msgs
         .iter()
@@ -93,6 +94,7 @@ fn messages_service_is_sms_for_sms_rows() {
 
 #[test]
 fn messages_sender_id_normalised() {
+    #[allow(clippy::unwrap_used)]
     let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
     let from_email = msgs
         .iter()
@@ -109,6 +111,7 @@ fn messages_sender_id_normalised() {
 
 #[test]
 fn messages_received_at_is_timestamp() {
+    #[allow(clippy::unwrap_used)]
     let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
     for m in &msgs {
         assert!(
@@ -120,6 +123,7 @@ fn messages_received_at_is_timestamp() {
 
 #[test]
 fn messages_returns_raw_message_vec() {
+    #[allow(clippy::unwrap_used)]
     let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
     assert!(!msgs.is_empty(), "should return at least one message");
     for m in &msgs {
@@ -128,10 +132,48 @@ fn messages_returns_raw_message_vec() {
 }
 
 #[test]
-fn messages_plus_only_sender_yields_empty() {
+fn messages_plus_only_sender_normalizes_empty() {
+    #[allow(clippy::unwrap_used)]
     let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
-    let from_plus = msgs.iter().find(|m| m.body == "Code 999888");
-    if let Some(m) = from_plus {
-        assert_eq!(m.sender, "");
-    }
+    let from_plus = msgs
+        .iter()
+        .find(|m| m.body == "Code 999888")
+        .expect("plus-only sender row must be present");
+    assert_eq!(from_plus.sender, "");
+    assert_eq!(from_plus.source, Source::Imessage);
+}
+
+#[test]
+fn messages_null_service_defaults_to_imessage() {
+    #[allow(clippy::unwrap_used)]
+    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msg = msgs
+        .iter()
+        .find(|m| m.body == "Service is null test")
+        .expect("NULL service row must be present and not crash");
+    assert_eq!(msg.source, Source::Imessage);
+    assert!(!msg.body.is_empty());
+}
+
+#[test]
+fn messages_null_sender_defaults_to_empty() {
+    #[allow(clippy::unwrap_used)]
+    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msg = msgs
+        .iter()
+        .find(|m| m.body == "Null sender test")
+        .expect("NULL sender row must be present and not crash");
+    assert_eq!(msg.sender, "");
+}
+
+#[test]
+fn messages_orphan_handle_does_not_crash() {
+    #[allow(clippy::unwrap_used)]
+    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msg = msgs
+        .iter()
+        .find(|m| m.body == "Orphan handle test")
+        .expect("orphan handle row must be present via LEFT JOIN");
+    assert_eq!(msg.sender, "");
+    assert_eq!(msg.source, Source::Imessage);
 }

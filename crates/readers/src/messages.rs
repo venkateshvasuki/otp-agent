@@ -5,9 +5,12 @@
 use chrono::Utc;
 use otp_core::error::OtpError;
 use otp_core::types::{RawMessage, Source};
-use rusqlite::{params, OpenFlags};
+use rusqlite::OpenFlags;
 
 use crate::normalize;
+
+/// Hard cap on rows scanned, regardless of time window.
+const MESSAGES_LIMIT: i64 = 50;
 
 /// Queries recent inbound iMessage/SMS messages from `chat.db`.
 ///
@@ -21,61 +24,77 @@ pub fn query_messages(db_path: &str, max_age_seconds: u64) -> Result<Vec<RawMess
     }
 
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = rusqlite::Connection::open_with_flags(db_path, flags).map_err(map_open_error)?;
+    let conn =
+        rusqlite::Connection::open_with_flags(db_path, flags).map_err(|e| map_open_error(&e))?;
+
+    // macOS `message.date` is Apple-epoch (seconds since 2001-01-01).
+    let cutoff_apple =
+        (Utc::now().timestamp() - max_age_seconds as i64) - normalize::APPLE_EPOCH_SECONDS;
 
     let query = "
         SELECT m.text, m.service, m.date, h.uncanonicalized_id
         FROM message m
-        JOIN handle h ON m.handle_id = h.ROWID
+        LEFT JOIN handle h ON m.handle_id = h.ROWID
         WHERE m.is_from_me = 0
           AND m.text IS NOT NULL
+          AND m.date >= :cutoff
         ORDER BY m.date DESC
-        LIMIT 50
+        LIMIT :limit
     ";
 
     let mut stmt = conn
         .prepare(query)
         .map_err(|_| OtpError::MessagesDbUnavailable)?;
     let rows = stmt
-        .query_map(params![], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })
+        .query_map(
+            rusqlite::named_params! { ":cutoff": cutoff_apple, ":limit": MESSAGES_LIMIT },
+            |row| {
+                let text: String = row.get(0)?;
+                let service: Option<String> = row.get(1)?;
+                let date: i64 = row.get(2)?;
+                let sender_raw: Option<String> = row.get(3)?;
+                Ok((text, service, date, sender_raw))
+            },
+        )
         .map_err(|_| OtpError::MessagesDbUnavailable)?;
 
-    let cutoff = Utc::now().timestamp() - max_age_seconds as i64;
     let mut messages = Vec::new();
 
     for row in rows {
-        let (text, service, date, sender) = row.map_err(|_| OtpError::MessagesDbUnavailable)?;
-        let received_at = normalize::apple_epoch_to_utc(date)
-            .map(|dt| dt.timestamp())
-            .unwrap_or(0);
-        if received_at < cutoff {
-            continue;
-        }
-        let source = if service == "SMS" {
-            Source::Sms
-        } else {
-            Source::Imessage
+        let (text, service, date, sender_raw) = match row {
+            Ok(r) => r,
+            Err(_) => continue,
         };
-        messages.push(RawMessage {
-            source,
-            sender: normalize::sender_id(&sender),
-            received_at,
-            body: text,
-        });
+        if let Some(msg) = row_to_message(text, service, date, sender_raw) {
+            messages.push(msg);
+        }
     }
 
     Ok(messages)
 }
 
-fn map_open_error(e: rusqlite::Error) -> OtpError {
-    match &e {
+fn row_to_message(
+    text: String,
+    service: Option<String>,
+    date: i64,
+    sender_raw: Option<String>,
+) -> Option<RawMessage> {
+    let received_at = normalize::apple_epoch_to_utc(date)?.timestamp();
+    let source = match service.as_deref() {
+        Some("SMS") => Source::Sms,
+        _ => Source::Imessage,
+    };
+    let sender = normalize::sender_id(&sender_raw.unwrap_or_default());
+    Some(RawMessage {
+        source,
+        sender,
+        received_at,
+        body: text,
+    })
+}
+
+fn map_open_error(e: &rusqlite::Error) -> OtpError {
+    match e {
         rusqlite::Error::SqliteFailure(err, _)
             if err.code == rusqlite::ErrorCode::PermissionDenied =>
         {
