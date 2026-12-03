@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fillOTPField } from "../src/fill.js";
+import { validateOTPCode } from "../src/content.js";
 
 describe("fillOTPField", () => {
   /** @type {HTMLInputElement} */
@@ -55,5 +56,32 @@ describe("fillOTPField", () => {
     fillOTPField(input, "123456");
 
     expect(submitSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("validateOTPCode", () => {
+  it("accepts 4–8 digit strings", () => {
+    expect(validateOTPCode("1234")).toBe(true);
+    expect(validateOTPCode("12345678")).toBe(true);
+  });
+
+  it("rejects non-string codes", () => {
+    expect(validateOTPCode(undefined)).toBe(false);
+    expect(validateOTPCode(null)).toBe(false);
+    expect(validateOTPCode(123456)).toBe(false);
+    expect(validateOTPCode({})).toBe(false);
+  });
+
+  it("rejects strings that are not 4–8 digits", () => {
+    expect(validateOTPCode("abc")).toBe(false);
+    expect(validateOTPCode("123")).toBe(false);
+    expect(validateOTPCode("123456789")).toBe(false);
+    expect(validateOTPCode("1234a")).toBe(false);
+    expect(validateOTPCode("12 45")).toBe(false);
+    expect(validateOTPCode("12-45")).toBe(false);
+  });
+
+  it("rejects an empty string", () => {
+    expect(validateOTPCode("")).toBe(false);
   });
 });

@@ -43,7 +43,7 @@ describe("requestOTP", () => {
     expect(result).toBeNull();
   });
 
-  it("uses the top-level hostname, not a path or port", async () => {
+  it("passes the domain through unchanged", async () => {
     chrome.runtime.sendNativeMessage.mockResolvedValue({
       ok: true,
       code: "456789",

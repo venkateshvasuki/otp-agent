@@ -6,10 +6,15 @@ const HOST_NAME = "com.otpagent.host";
  */
 export async function requestOTP(domain) {
   try {
-    const response = await chrome.runtime.sendNativeMessage(HOST_NAME, {
-      action: "get_otp",
-      domain,
-    });
+    const response = await Promise.race([
+      chrome.runtime.sendNativeMessage(HOST_NAME, {
+        action: "get_otp",
+        domain,
+      }),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("timeout")), 30_000),
+      ),
+    ]);
     return response;
   } catch (err) {
     console.debug("OTP Agent: native host unreachable", err.message);
