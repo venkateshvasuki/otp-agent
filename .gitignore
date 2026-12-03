@@ -5,6 +5,7 @@ target/
 .tla-cache/
 
 # TLC runtime artifacts
+states/
 docs/tla/OTPAgent_TTrace_*
 docs/tla/states/
 

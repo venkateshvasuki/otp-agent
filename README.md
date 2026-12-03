@@ -20,7 +20,7 @@ and a Chrome MV3 extension fills the field.
 | Type-check (fast) | `cargo check --workspace --all-targets` |
 | TLA+ spec | `./scripts/tlc.sh` |
 
-The TLA+ spec in `docs/tla/OTPAgent.tla` models the retrieval lifecycle and 8 invariants —
+The TLA+ spec in `docs/tla/OTPAgent.tla` models the retrieval lifecycle and 11 invariants —
 run `./scripts/tlc.sh` to verify.
 
 ## Full Disk Access
