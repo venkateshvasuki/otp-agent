@@ -17,6 +17,16 @@ describe("detectOTPInputs", () => {
       expect(result).toHaveLength(1);
       expect(result[0].autocomplete).toBe("one-time-code");
     });
+
+    it("detects an input with uppercase autocomplete", () => {
+      setBody('<input autocomplete="ONE-TIME-CODE" />');
+      expect(detectOTPInputs()).toHaveLength(1);
+    });
+
+    it("detects an input with compound autocomplete token", () => {
+      setBody('<input autocomplete="section-billing one-time-code" />');
+      expect(detectOTPInputs()).toHaveLength(1);
+    });
   });
 
   describe("name / id / placeholder", () => {
@@ -51,6 +61,28 @@ describe("detectOTPInputs", () => {
       setBody(
         '<span id="lbl">MFA code</span><input aria-labelledby="lbl" />',
       );
+      expect(detectOTPInputs()).toHaveLength(1);
+    });
+
+    it("detects an input wrapped in a <label> element", () => {
+      setBody('<label>OTP code <input /></label>');
+      expect(detectOTPInputs()).toHaveLength(1);
+    });
+
+    it("does not detect input with aria-labelledby pointing to missing id", () => {
+      setBody('<input aria-labelledby="missing" />');
+      expect(detectOTPInputs()).toHaveLength(0);
+    });
+  });
+
+  describe("numeric and telephone OTP inputs", () => {
+    it("detects OTP on a type=number input with autocomplete", () => {
+      setBody('<input type="number" autocomplete="one-time-code" />');
+      expect(detectOTPInputs()).toHaveLength(1);
+    });
+
+    it("detects OTP on a type=tel input with autocomplete", () => {
+      setBody('<input type="tel" autocomplete="one-time-code" />');
       expect(detectOTPInputs()).toHaveLength(1);
     });
   });
