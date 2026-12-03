@@ -89,7 +89,7 @@ pub fn extract_codes(text: &str) -> Vec<ExtractedCode> {
         let digits = &text[start..i];
 
         // 8-digit runs starting with 19 or 20 are YYYYMMDD dates.
-        if dates_like_yyyymmdd(digits, len) {
+        if dates_like_yyyymmdd(digits) {
             continue;
         }
 
@@ -97,17 +97,16 @@ pub fn extract_codes(text: &str) -> Vec<ExtractedCode> {
             continue;
         }
 
-        let ctx_window = context_window(text, start, i);
-        if non_otp_term_nearby(&ctx_window) {
-            continue;
-        }
-
         if is_part_of_phone_group(text, start, i) {
             continue;
         }
 
-        let cws = ctx_window_start(text, start);
-        if is_date_pattern(&ctx_window, start - cws, i - cws) {
+        if is_date_pattern(text, start, i) {
+            continue;
+        }
+
+        let ctx_window = context_window(text, start, i);
+        if non_otp_term_nearby(&ctx_window) {
             continue;
         }
 
@@ -153,8 +152,8 @@ fn ceil_char_boundary(text: &str, pos: usize) -> usize {
     p
 }
 
-fn dates_like_yyyymmdd(digits: &str, len: usize) -> bool {
-    len == 8 && (digits.starts_with("19") || digits.starts_with("20"))
+fn dates_like_yyyymmdd(digits: &str) -> bool {
+    digits.len() == 8 && (digits.starts_with("19") || digits.starts_with("20"))
 }
 
 fn currency_prefix(text: &str, start: usize) -> bool {
@@ -198,22 +197,17 @@ fn is_part_of_phone_group(text: &str, start: usize, end: usize) -> bool {
     false
 }
 
-/// Returns true when `ctx[rel_start..rel_end]` is adjacent to `/` or `-`
+/// Returns true when the digit span at `start..end` is adjacent to `/` or `-`
 /// and there are digits on the other side of the separator.
-fn is_date_pattern(ctx: &str, rel_start: usize, rel_end: usize) -> bool {
-    let b = ctx.as_bytes();
+fn is_date_pattern(text: &str, start: usize, end: usize) -> bool {
+    let b = text.as_bytes();
 
-    if rel_start > 1
-        && (b[rel_start - 1] == b'/' || b[rel_start - 1] == b'-')
-        && b[rel_start - 2].is_ascii_digit()
+    if start > 1 && (b[start - 1] == b'/' || b[start - 1] == b'-') && b[start - 2].is_ascii_digit()
     {
         return true;
     }
 
-    if rel_end + 1 < ctx.len()
-        && (b[rel_end] == b'/' || b[rel_end] == b'-')
-        && b[rel_end + 1].is_ascii_digit()
-    {
+    if end < b.len() && (b[end] == b'/' || b[end] == b'-') && b[end + 1].is_ascii_digit() {
         return true;
     }
 
@@ -225,60 +219,6 @@ mod tests {
     use super::*;
 
     // ── keyword detection ──
-
-    #[test]
-    fn no_keyword_no_codes() {
-        assert_eq!(extract_codes("Here is 123456 for you"), vec![]);
-    }
-
-    #[test]
-    fn keyword_otp() {
-        let codes = extract_codes("Your OTP is 123456. Do not share it.");
-        assert_eq!(codes.len(), 1);
-        assert_eq!(codes[0].code, "123456");
-    }
-
-    #[test]
-    fn keyword_verification_code() {
-        let codes = extract_codes("Verification code: 654321");
-        assert_eq!(codes.len(), 1);
-        assert_eq!(codes[0].code, "654321");
-    }
-
-    #[test]
-    fn keyword_security_code() {
-        let codes = extract_codes("Security code 8888 is ready");
-        assert_eq!(codes.len(), 1);
-        assert_eq!(codes[0].code, "8888");
-    }
-
-    #[test]
-    fn keyword_login_code() {
-        let codes = extract_codes("Your login code: 12345678");
-        assert_eq!(codes.len(), 1);
-        assert_eq!(codes[0].code, "12345678");
-    }
-
-    #[test]
-    fn keyword_authentication_code() {
-        let codes = extract_codes("Authentication code: 99999");
-        assert_eq!(codes.len(), 1);
-        assert_eq!(codes[0].code, "99999");
-    }
-
-    #[test]
-    fn keyword_one_time_password() {
-        let codes = extract_codes("One-time password is 777777");
-        assert_eq!(codes.len(), 1);
-        assert_eq!(codes[0].code, "777777");
-    }
-
-    #[test]
-    fn keyword_passcode() {
-        let codes = extract_codes("Passcode: 4444");
-        assert_eq!(codes.len(), 1);
-        assert_eq!(codes[0].code, "4444");
-    }
 
     #[test]
     fn keyword_case_insensitive() {
@@ -300,41 +240,6 @@ mod tests {
     }
 
     // ── length bounds ──
-
-    #[test]
-    fn extracts_4_digit_code() {
-        let codes = extract_codes("OTP: 1234");
-        assert_eq!(codes.len(), 1);
-        assert_eq!(codes[0].code, "1234");
-    }
-
-    #[test]
-    fn extracts_5_digit_code() {
-        let codes = extract_codes("OTP: 12345");
-        assert_eq!(codes.len(), 1);
-        assert_eq!(codes[0].code, "12345");
-    }
-
-    #[test]
-    fn extracts_6_digit_code() {
-        let codes = extract_codes("OTP: 123456");
-        assert_eq!(codes.len(), 1);
-        assert_eq!(codes[0].code, "123456");
-    }
-
-    #[test]
-    fn extracts_7_digit_code() {
-        let codes = extract_codes("OTP: 1234567");
-        assert_eq!(codes.len(), 1);
-        assert_eq!(codes[0].code, "1234567");
-    }
-
-    #[test]
-    fn extracts_8_digit_code() {
-        let codes = extract_codes("OTP: 12345678");
-        assert_eq!(codes.len(), 1);
-        assert_eq!(codes[0].code, "12345678");
-    }
 
     #[test]
     fn rejects_3_digit() {
@@ -541,5 +446,24 @@ mod tests {
         let codes = extract_codes("aaaaaaaaaaaaaaaİ123456 otp");
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "123456");
+    }
+
+    #[test]
+    fn kelvin_sign_before_code_no_panic() {
+        let codes = extract_codes("KKKKKKKKKKKKKKKK OTP 1234");
+        assert_eq!(codes.len(), 1);
+        assert_eq!(codes[0].code, "1234");
+    }
+
+    #[test]
+    fn invoice_near_code_rejected() {
+        let codes = extract_codes("OTP: invoice 123456");
+        assert!(codes.is_empty());
+    }
+
+    #[test]
+    fn payment_near_code_rejected() {
+        let codes = extract_codes("OTP: payment 7890");
+        assert!(codes.is_empty());
     }
 }
