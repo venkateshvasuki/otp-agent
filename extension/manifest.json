@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "OTP Agent",
+  "version": "0.1.0",
+  "description": "Local-first OTP autofill agent for Chrome",
+  "permissions": ["nativeMessaging"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["src/content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
