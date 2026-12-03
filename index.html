@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>macOS OTP Agent — Technical Design and Architecture</title>
-<meta name="description" content="Local-first OTP retrieval and autofill agent for macOS — technical design and architecture.">
+<meta name="description" content="Local-first OTP retrieval and autofill agent for macOS via Apple Messages and Apple Mail — technical design and architecture.">
 <style>
   :root {
     --bg: #0d1117;
@@ -52,6 +52,7 @@
   nav.toc a:hover { text-decoration: underline; }
   h2 { font-size: 1.5rem; margin-top: 56px; border-bottom: 1px solid var(--border); padding-bottom: 8px; letter-spacing: -0.01em; }
   h3 { font-size: 1.15rem; margin-top: 32px; color: var(--accent); }
+  h4 { font-size: 1rem; margin-top: 26px; color: var(--accent2); }
   a { color: var(--accent); }
   code {
     background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px;
@@ -87,8 +88,8 @@
 <header class="hero">
   <p class="meta"><span class="badge">local-first</span><span class="badge">no LLM</span><span class="badge">fail closed</span><span class="badge">least privilege</span></p>
   <h1>macOS OTP Agent</h1>
-  <p class="meta">Technical Design and Architecture — v1.0 (initial release)</p>
-  <p class="meta">Local OTP retrieval &amp; autofill via Apple Messages · Gmail deferred to Phase 4</p>
+  <p class="meta">Technical Design and Architecture — v1.1 (initial release)</p>
+  <p class="meta">OTP retrieval via Apple Messages (phone) &amp; Apple Mail (email) · Gmail deferred to Phase 5</p>
 </header>
 
 <div class="container">
@@ -120,13 +121,17 @@
 <ol>
   <li>Detect the OTP input field.</li>
   <li>Identify the active website and its domain.</li>
-  <li>Retrieve the latest relevant OTP from Apple Messages.</li>
+  <li>Retrieve the latest relevant OTP from the delivery channel the site used — phone (Apple Messages) or email (Apple Mail).</li>
   <li>Validate that the OTP belongs to the active website.</li>
   <li>Fill the OTP field automatically.</li>
   <li>Leave final form submission to the user.</li>
 </ol>
-<p><strong>Initial release sources:</strong> iMessage and SMS via the macOS Messages application.
-<strong>Deferred sources:</strong> Gmail (Phase 4).</p>
+<p><strong>Initial release sources:</strong></p>
+<ul>
+  <li><strong>Phone delivery:</strong> iMessage and SMS via the macOS Messages application.</li>
+  <li><strong>Email delivery:</strong> Apple Mail (macOS Mail.app), read locally from the Mail store.</li>
+</ul>
+<p><strong>Deferred sources:</strong> Gmail (Phase 5).</p>
 <p><strong>Non-goals:</strong> automatic form submission, general-purpose browser automation,
 cloud coordination, exposure of message history to any component beyond what is needed for OTP extraction.</p>
 
@@ -136,8 +141,8 @@ cloud coordination, exposure of message history to any component beyond what is 
   <tr><td>Local-first</td><td>All OTP processing happens on the Mac. No messages, OTPs, or authentication data leave the machine.</td></tr>
   <tr><td>Minimal permissions</td><td>The agent retrieves only the information needed to identify an OTP. The browser extension and any coding agent never see the full message history.</td></tr>
   <tr><td>Deterministic processing</td><td>No LLM for OTP extraction. Deterministic parsing only: regex, sender matching, timestamps, domain matching, validation rules. An LLM adds latency and attack surface for zero benefit here.</td></tr>
-  <tr><td>Least privilege</td><td>Each component has one responsibility. The extension detects fields and fills them; the Rust service reads Messages and extracts OTPs. Neither accesses the other's data.</td></tr>
-  <tr><td>Fail closed</td><td>If the agent cannot confidently identify <strong>exactly one</strong> valid OTP, it fills nothing. It never guesses between multiple codes.</td></tr>
+  <tr><td>Least privilege</td><td>Each component has one responsibility. The extension detects fields and fills them; the Rust service reads Messages and Mail and extracts OTPs. Neither component accesses the other's data.</td></tr>
+  <tr><td>Fail closed</td><td>If the agent cannot confidently identify <strong>exactly one</strong> valid OTP — across <strong>both</strong> sources — it fills nothing. It never guesses between multiple codes.</td></tr>
 </table>
 
 <h2 id="architecture">3. Architecture</h2>
@@ -146,21 +151,26 @@ cloud coordination, exposure of message history to any component beyond what is 
 │  Chrome Extension   │ ───(length-prefixed  ─▶│  Rust Native Host   │
 │  (MV3, isolated     │    JSON on stdio)     │  (single binary)    │
 │   world)            │◀───────────────────── │                     │
-└─────────────────────┘                       └─────────┬───────────┘
-                                                        │ read-only SQLite
-                                                        ▼
-                                              ┌─────────────────────┐
-                                              │  Messages Reader    │
-                                              │  chat.db (SQLite,   │
-                                              │  read-only)         │
-                                              └─────────┬───────────┘
-                                                        │ minimal rows
-                                                        ▼
-                                              ┌─────────────────────┐
-                                              │  OTP Extraction &   │
-                                              │  Matching Engine    │
-                                              │  (deterministic)    │
-                                              └─────────────────────┘</code></pre>
+└─────────────────────┘                       └────┬──────────┬─────┘
+                                                        │ read-only
+                    ┌───────────────────────────────────┴──────────┐
+                    ▼                                              ▼
+          ┌─────────────────────┐                      ┌─────────────────────┐
+          │  Messages Reader    │                      │  Mail Reader        │
+          │  chat.db (SQLite,   │                      │  ~/Library/Mail     │
+          │  read-only)         │                      │  (.emlx, read-only) │
+          └─────────┬───────────┘                      └─────────┬──────────┘
+                    │ minimal rows                               │ minimal records
+                    └───────────────────┬──────────────────────────┘
+                                        ▼
+                    ┌───────────────────────────────────────────────┐
+                    │  OTP Extraction &amp; Matching Engine             │
+                    │  (deterministic, merged across sources)       │
+                    └───────────────────────────────────────────────┘</code></pre>
+<p>Both readers run <strong>concurrently and independently</strong>. Their candidates merge
+into a single candidate set before matching. The OTP's source (<code>imessage</code>,
+<code>sms</code>, or <code>mail</code>) is reported back but never determines the match on its
+own — domain and freshness rules decide.</p>
 
 <h3>A. Chrome Extension</h3>
 <p><strong>Technology:</strong> Chrome Extension Manifest V3.</p>
@@ -175,7 +185,7 @@ cloud coordination, exposure of message history to any component beyond what is 
 </ul>
 <p><strong>Constraints:</strong></p>
 <ul>
-  <li>Must <strong>not</strong> access Messages or Gmail directly.</li>
+  <li>Must <strong>not</strong> access Messages or Mail directly.</li>
   <li>Must communicate with the Rust service <strong>only</strong> via Chrome Native Messaging.</li>
   <li>Must <strong>not</strong> rely on a localhost HTTP server (none is exposed).</li>
 </ul>
@@ -186,20 +196,22 @@ cloud coordination, exposure of message history to any component beyond what is 
 <ul>
   <li>Receive requests from Chrome.</li>
   <li>Validate request structure and hostname.</li>
-  <li>Query the Messages database (read-only).</li>
-  <li>Extract candidate OTPs.</li>
-  <li>Apply freshness and domain-matching rules.</li>
-  <li>Return exactly one matching OTP, or a structured error.</li>
+  <li>Query the Messages database <strong>and</strong> the Mail store (both read-only), in parallel.</li>
+  <li>Extract candidate OTPs from both sources.</li>
+  <li>Apply freshness and domain-matching rules across the merged candidate set.</li>
+  <li>Return exactly one matching OTP with its source, or a structured error.</li>
 </ul>
 <p><strong>Protocol:</strong> stdin/stdout with the Chrome Native Messaging
 length-prefixed JSON framing (4-byte little-endian length prefix followed by UTF-8 JSON).</p>
 <p><strong>Constraints:</strong></p>
 <ul>
-  <li>Must <strong>not</strong> log OTP values or full message contents.</li>
-  <li>Must validate and bound all request parameters before touching the database.</li>
+  <li>Must <strong>not</strong> log OTP values or full message/email contents.</li>
+  <li>Must validate and bound all request parameters before touching either store.</li>
 </ul>
 
-<h3>C. Messages Reader</h3>
+<h3>C. Source Readers</h3>
+
+<h4>C.1 Messages Reader (phone delivery)</h4>
 <p><strong>Source:</strong> <code>~/Library/Messages/chat.db</code>, opened in <strong>SQLite read-only mode</strong>.</p>
 <p><strong>Primary tables:</strong> <code>message</code>, <code>handle</code></p>
 <p><strong>Query shape:</strong> a bounded query against recent inbound messages
@@ -223,16 +235,40 @@ length-prefixed JSON framing (4-byte little-endian length prefix followed by UTF
 actual schema at startup and test against representative database fixtures; do not hard-code
 column assumptions beyond the documented core.</p>
 
+<h4>C.2 Apple Mail Reader (email delivery)</h4>
+<p><strong>Source:</strong> <code>~/Library/Mail/V&lt;version&gt;/…/INBOX.mbox</code> (plus other
+configured mailboxes). Apple Mail does not use SQLite — each message is an <code>.emlx</code>
+file. The reader scans mailboxes in <strong>read-only file mode</strong>.</p>
+<p><strong>Reader contract:</strong></p>
+<ul>
+  <li>Open and read <code>.emlx</code> files read-only; never modify, move, delete, or copy mail data.</li>
+  <li>Only consider messages whose received date (the <code>Date:</code> header, falling back to file mtime) falls within the configured time window.</li>
+  <li>Parse the minimal RFC 5322 headers needed: <code>From</code>, <code>Subject</code>, <code>Date</code>, <code>Message-ID</code>.</li>
+  <li>Decode MIME <code>text/plain</code> parts; strip <code>text/html</code> parts to text when no plain part exists.</li>
+  <li>Deduplicate by <code>Message-ID</code> (and fall back to file path + received date when absent).</li>
+  <li>Extract sender identity from the <code>From:</code> address (local part + domain).</li>
+  <li>Return only the minimum data required by the OTP extractor: sender address, received date, subject, decoded body text.</li>
+  <li>If an <code>.emlx</code> file cannot be parsed safely, <strong>skip it</strong> — never fail the whole scan.</li>
+</ul>
+<blockquote>
+  <p><strong>Format caution.</strong> The <code>.emlx</code> layout (leading byte-count line,
+  plist body, optional plist trailer) and the <code>V&lt;n&gt;</code> store version vary across
+  macOS releases. Parse defensively and test against representative synthetic fixtures;
+  never assume a single fixed format.</p>
+</blockquote>
+
 <h3>D. OTP Extraction and Matching Engine</h3>
 <p>Deterministic rules only. An OTP candidate must satisfy <strong>all</strong> of:</p>
 <ol>
   <li>The message is recent (within the requested <code>max_age_seconds</code>).</li>
-  <li>The message is inbound.</li>
+  <li>The message is inbound (from either source).</li>
   <li>The message contains OTP-related context (keyword or explicit "code" phrasing).</li>
   <li>The message contains a valid numeric code (4–8 digits).</li>
   <li>The sender or message content matches the requested website.</li>
-  <li>There is <strong>exactly one</strong> unambiguous candidate.</li>
+  <li>There is <strong>exactly one</strong> unambiguous candidate in the <strong>merged</strong> set.</li>
 </ol>
+<p>Each candidate is tagged with its source (<code>imessage</code>, <code>sms</code>, or
+<code>mail</code>). The source is metadata for the response — it never relaxes the matching rules.</p>
 <p><strong>Supported OTP lengths:</strong> 4, 5, 6, 7, 8 digits.</p>
 <p><strong>Supported keywords:</strong> <code>OTP</code>, <code>Verification code</code>,
 <code>Security code</code>, <code>Login code</code>, <code>Authentication code</code>,
@@ -241,6 +277,7 @@ column assumptions beyond the documented core.</p>
 <ul>
   <li>Avoid extracting unrelated numbers: phone numbers, dates, transaction IDs, account numbers, currency amounts.</li>
   <li>If multiple codes appear in a single message, do <strong>not</strong> guess — treat as ambiguous and fail closed.</li>
+  <li>If two sources both yield candidates, they must agree on the code; otherwise the result is ambiguous and fails closed.</li>
 </ul>
 
 <h2 id="domains">4. Domain Matching Strategy</h2>
@@ -251,11 +288,13 @@ sender/brand aliases:</p>
   "domains": {
     "accounts.example.com": [
       "Example",
-      "EXAMPLE"
+      "EXAMPLE",
+      "example.com"
     ],
     "login.example.org": [
       "Example Org",
-      "EXORG"
+      "EXORG",
+      "example.org"
     ]
   }
 }</code></pre>
@@ -265,14 +304,15 @@ sender/brand aliases:</p>
   <li>Normalize the hostname (lowercase, strip trailing dot, drop port).</li>
   <li>Check for an exact domain match in the configuration.</li>
   <li>Match configured sender or message aliases against the message sender/content.</li>
+  <li><strong>Email-specific:</strong> the <code>From:</code> address domain (e.g. <code>noreply@example.com</code>) is a strong identity signal — treat it as a match when it equals or is a subdomain of the configured alias/domain.</li>
   <li>Reject unrelated messages.</li>
   <li><strong>Never</strong> use broad aliases such as <code>code</code>, <code>login</code>, or <code>verify</code>.</li>
 </ol>
 <p><strong>Additional constraints:</strong></p>
 <ul>
-  <li>Do not assume a website's brand name equals its SMS sender ID.</li>
+  <li>Do not assume a website's brand name equals its SMS sender ID or its email sender address.</li>
   <li><strong>Never</strong> use the page title or arbitrary page text as the sole source of domain identity.</li>
-  <li>For the initial release, <strong>require an explicit domain-to-sender association</strong> whenever the sender does not itself contain the website domain.</li>
+  <li>For the initial release, <strong>require an explicit domain-to-sender association</strong> whenever the sender does not itself contain the website domain — this applies to SMS sender IDs and email <code>From:</code> domains alike.</li>
 </ul>
 
 <h2 id="api">5. OTP Retrieval API</h2>
@@ -282,28 +322,35 @@ sender/brand aliases:</p>
   "action": "get_otp",
   "domain": "accounts.example.com",
   "max_age_seconds": 180,
-  "wait_seconds": 90
+  "wait_seconds": 90,
+  "delivery_hint": "email"
 }</code></pre>
+<p><code>delivery_hint</code> is optional and may be <code>phone</code>, <code>email</code>, or
+omitted. It is a <strong>hint only</strong> — the site's own verification step usually tells the
+user which channel was used, and the extension may detect that text, but a hint never restricts
+the query: the host always queries both sources and merges. Hints can only prioritize,
+never narrow into a wrong-source dead end.</p>
 <p><strong>Successful response:</strong></p>
 <pre><code>{
   "ok": true,
   "code": "123456",
-  "source": "imessage",
+  "source": "mail",
   "message": "One matching recent code found"
 }</code></pre>
 <p><strong>Unsuccessful response:</strong></p>
 <pre><code>{
   "ok": false,
   "code": null,
-  "source": "imessage",
+  "source": null,
   "message": "No unique matching OTP found"
 }</code></pre>
 <p><strong>Requirements:</strong></p>
 <ul>
   <li>Validate all request parameters.</li>
   <li>Cap maximum wait time and maximum OTP age (server-side limits in the host, regardless of what the extension requests).</li>
+  <li>Query both sources concurrently; merge candidates under one rule set.</li>
   <li>Return structured errors (see error catalog below).</li>
-  <li>Never return message contents — only the extracted code.</li>
+  <li>Never return message or email contents — only the extracted code.</li>
   <li>Never persist OTPs; never include OTPs in logs.</li>
 </ul>
 <h3>Error catalog</h3>
@@ -312,13 +359,17 @@ sender/brand aliases:</p>
   <tr><td>Malformed request / unknown action</td><td><code>ok:false</code>, <code>message:"invalid_request"</code></td></tr>
   <tr><td>Non-HTTP(S) or unconfigurable domain</td><td><code>ok:false</code>, <code>message:"invalid_domain"</code></td></tr>
   <tr><td>Domain not in registry and no self-identifying sender</td><td><code>ok:false</code>, <code>message:"domain_not_configured"</code></td></tr>
-  <tr><td>DB missing or unreadable</td><td><code>ok:false</code>, <code>message:"messages_db_unavailable"</code></td></tr>
-  <tr><td>Permission denied</td><td><code>ok:false</code>, <code>message:"access_denied"</code></td></tr>
+  <tr><td>Messages DB missing or unreadable</td><td><code>ok:false</code>, <code>message:"messages_db_unavailable"</code></td></tr>
+  <tr><td>Mail store missing or unreadable</td><td><code>ok:false</code>, <code>message:"mail_unavailable"</code></td></tr>
+  <tr><td>Permission denied (either source)</td><td><code>ok:false</code>, <code>message:"access_denied"</code></td></tr>
   <tr><td>No candidate at all</td><td><code>ok:false</code>, <code>message:"no_matching_otp"</code></td></tr>
-  <tr><td>≥2 plausible candidates</td><td><code>ok:false</code>, <code>message:"ambiguous_otp"</code></td></tr>
+  <tr><td>≥2 plausible candidates (any source, incl. cross-source)</td><td><code>ok:false</code>, <code>message:"ambiguous_otp"</code></td></tr>
   <tr><td>Only expired candidates</td><td><code>ok:false</code>, <code>message:"otp_expired"</code></td></tr>
   <tr><td>Wait window elapsed with no unique match</td><td><code>ok:false</code>, <code>message:"timeout"</code></td></tr>
 </table>
+<p>If one source is unavailable but the other yields a unique match, the request succeeds —
+a missing source <em>degrades</em>, it does not fail the request. Both sources unavailable,
+or both available but ambiguous, fails closed.</p>
 
 <h2 id="autofill">6. Browser Autofill Behaviour</h2>
 <p><strong>Field detection uses:</strong></p>
@@ -359,6 +410,14 @@ after page load (React/Vue portals, delayed forms).</p>
   <li>Never expose the database to Chrome or to any debug interface.</li>
 </ul>
 
+<h3>Apple Mail store</h3>
+<ul>
+  <li>Read <code>.emlx</code> files <strong>read-only</strong>; never modify, move, or delete mail data.</li>
+  <li>Never copy mail data elsewhere.</li>
+  <li>Scan only the configured mailboxes and the bounded time window.</li>
+  <li>Never expose the Mail store to Chrome or to any debug interface.</li>
+</ul>
+
 <h3>OTP handling</h3>
 <ul>
   <li>No OTPs on disk, ever.</li>
@@ -385,8 +444,8 @@ after page load (React/Vue portals, delayed forms).</p>
 
 <h3>macOS permissions</h3>
 <ul>
-  <li>Reading <code>~/Library/Messages/chat.db</code> may require <strong>Full Disk Access</strong> for the host binary (or its parent app/terminal context).</li>
-  <li>Document the required permission setup in the README; provide a menu-bar status indicator (Phase 5).</li>
+  <li>Reading <code>~/Library/Messages/chat.db</code> <strong>and</strong> <code>~/Library/Mail/</code> may require <strong>Full Disk Access</strong> for the host binary (or its parent app/terminal context) — one grant covers both sources.</li>
+  <li>Document the required permission setup in the README; provide a menu-bar status indicator (Phase 6).</li>
   <li>Never disable SIP or reduce macOS security settings to make this work.</li>
 </ul>
 
@@ -394,7 +453,8 @@ after page load (React/Vue portals, delayed forms).</p>
 <table>
   <tr><th>Component</th><th>Technology</th><th>Reason</th></tr>
   <tr><td>Core service</td><td>Rust</td><td>Memory safety, low resource usage, single static binary</td></tr>
-  <tr><td>Database</td><td>SQLite (read-only)</td><td>Native Messages storage</td></tr>
+  <tr><td>Messages source</td><td>SQLite (read-only)</td><td>Native Messages storage</td></tr>
+  <tr><td>Mail source</td><td>Apple Mail <code>.emlx</code> store (read-only)</td><td>Native macOS email storage; no IMAP or cloud dependency</td></tr>
   <tr><td>Browser</td><td>Chrome MV3</td><td>Browser integration with least-privilege extension model</td></tr>
   <tr><td>Communication</td><td>Native Messaging</td><td>No exposed localhost server</td></tr>
   <tr><td>OTP extraction</td><td>Regex + deterministic rules</td><td>No LLM dependency; fast, auditable, offline</td></tr>
@@ -406,7 +466,7 @@ infrastructure, remote databases, external LLM APIs, a general-purpose browser a
 
 <h2 id="roadmap">9. Implementation Roadmap</h2>
 
-<h3>Phase 1 — Reliable iMessage Retrieval</h3>
+<h3>Phase 1 — Reliable iMessage/SMS Retrieval</h3>
 <ul>
   <li>Read-only SQLite access to chat.db.</li>
   <li><code>text</code> extraction.</li>
@@ -427,10 +487,23 @@ infrastructure, remote databases, external LLM APIs, a general-purpose browser a
   <li>Test against standard-HTML and React-controlled OTP forms.</li>
 </ul>
 
-<h3>Phase 3 — Reliability</h3>
+<h3>Phase 3 — Apple Mail Retrieval</h3>
 <ul>
-  <li>Duplicate message handling (same code sent twice).</li>
+  <li>Read-only <code>.emlx</code> file access to the Mail store.</li>
+  <li>RFC 5322 header parsing (<code>From</code>, <code>Subject</code>, <code>Date</code>, <code>Message-ID</code>).</li>
+  <li>MIME decoding: <code>text/plain</code> and stripped <code>text/html</code>.</li>
+  <li>Sender-domain identity extraction.</li>
+  <li>Time-window filtering and <code>Message-ID</code> deduplication.</li>
+  <li>Merge pipeline: candidates from both readers under one matching rule set.</li>
+  <li>CLI flag for source selection/testing (<code>--source mail</code>, <code>--source messages</code>, <code>--source all</code>).</li>
+  <li>Unit tests using synthetic <code>.emlx</code> fixtures.</li>
+</ul>
+
+<h3>Phase 4 — Reliability</h3>
+<ul>
+  <li>Duplicate message handling (same code sent twice, in either source).</li>
   <li>Multiple-candidate disambiguation (or safe rejection).</li>
+  <li>Cross-source conflict handling (two different codes from Messages and Mail → fail closed).</li>
   <li>Expired OTP rejection.</li>
   <li>Request cancellation on navigation.</li>
   <li>Retry/backoff handling.</li>
@@ -439,27 +512,29 @@ infrastructure, remote databases, external LLM APIs, a general-purpose browser a
   <li>Improved attributed-body decoding coverage.</li>
 </ul>
 
-<h3>Phase 4 — Gmail</h3>
+<h3>Phase 5 — Gmail</h3>
 <ul>
-  <li>Second source reader using Gmail API with <strong>read-only OAuth</strong> scope.</li>
-  <li>The Gmail reader follows the same domain-matching, freshness, ambiguity, and privacy rules as the Messages reader.</li>
+  <li>Third source reader using Gmail API with <strong>read-only OAuth</strong> scope.</li>
+  <li>The Gmail reader follows the same domain-matching, freshness, ambiguity, and privacy rules as the Messages and Mail readers.</li>
   <li>Source readers stay independent behind a common trait/interface.</li>
 </ul>
 
-<h3>Phase 5 — macOS Menu-Bar UI</h3>
+<h3>Phase 6 — macOS Menu-Bar UI</h3>
 <p>Small menu-bar application showing:</p>
 <ul>
   <li>Agent running / stopped</li>
   <li>Messages access status</li>
+  <li>Mail access status</li>
   <li>Gmail access status</li>
   <li>Chrome connection status</li>
   <li>Configured domain aliases</li>
-  <li>Recent retrieval status</li>
+  <li>Recent retrieval status (per source)</li>
 </ul>
 <p><strong>Never display OTPs in the activity history.</strong></p>
 
 <h2 id="testing">10. Testing Requirements</h2>
 <p>Unit and integration tests (synthetic data only — <strong>never real OTPs in fixtures</strong>):</p>
+<h4>Messages source</h4>
 <table>
   <tr><th>#</th><th>Case</th></tr>
   <tr><td>1</td><td>Valid six-digit OTP</td></tr>
@@ -482,16 +557,32 @@ infrastructure, remote databases, external LLM APIs, a general-purpose browser a
   <tr><td>18</td><td>Permission denied</td></tr>
   <tr><td>19</td><td>Chrome Native Messaging errors</td></tr>
 </table>
-<p>Additionally: representative chat.db fixtures for at least one modern macOS schema where
-<code>text</code> is null and content lives in <code>attributedBody</code>.</p>
+<h4>Mail source (additions)</h4>
+<table>
+  <tr><th>#</th><th>Case</th></tr>
+  <tr><td>20</td><td>Valid OTP in <code>text/plain</code> email body</td></tr>
+  <tr><td>21</td><td>OTP in HTML-only email (stripped to text)</td></tr>
+  <tr><td>22</td><td>Sender-domain match (<code>noreply@brand.com</code>)</td></tr>
+  <tr><td>23</td><td>Domain mismatch via email</td></tr>
+  <tr><td>24</td><td>Configured email sender alias</td></tr>
+  <tr><td>25</td><td>Duplicate <code>Message-ID</code> deduplication</td></tr>
+  <tr><td>26</td><td>Malformed <code>.emlx</code> file skipped</td></tr>
+  <tr><td>27</td><td>Email older than time window ignored</td></tr>
+  <tr><td>28</td><td>Cross-source agreement (same code via SMS and mail → one result)</td></tr>
+  <tr><td>29</td><td>Cross-source conflict (two different codes → ambiguous, fail closed)</td></tr>
+  <tr><td>30</td><td>One source unavailable, other yields unique match → succeeds</td></tr>
+</table>
+<p>Additionally: representative chat.db and <code>.emlx</code> fixtures for at least one modern
+macOS schema/store version where <code>text</code> is null and content lives in
+<code>attributedBody</code>, and where email bodies are MIME-encoded (quoted-printable, base64).</p>
 
 <h2 id="acceptance">11. Acceptance Criteria</h2>
 <p>The first release is complete when:</p>
 <ol>
-  <li>The Rust service can retrieve a recent OTP from Messages.</li>
-  <li>It can identify the sender and timestamp.</li>
+  <li>The Rust service can retrieve a recent OTP from Messages <strong>or Mail</strong>, according to the delivery channel the site used.</li>
+  <li>It can identify the sender and timestamp for either source.</li>
   <li>It can match the OTP to a configured website.</li>
-  <li>It rejects ambiguous and expired codes.</li>
+  <li>It rejects ambiguous and expired codes — including cross-source conflicts.</li>
   <li>Chrome detects an OTP field.</li>
   <li>Chrome requests the OTP through Native Messaging.</li>
   <li>Chrome fills the correct input.</li>
@@ -513,14 +604,15 @@ infrastructure, remote databases, external LLM APIs, a general-purpose browser a
 <ul>
   <li>Do not rewrite working components without a clear reason.</li>
   <li>Do not assume the Messages database schema is identical across macOS versions — inspect the schema and test against representative database fixtures.</li>
-  <li>Prioritize reliable message decoding and sender/domain matching over adding more features.</li>
+  <li>Do not assume the Mail store layout (<code>.emlx</code> format, <code>V&lt;n&gt;</code> version, mailbox structure) is fixed across macOS versions — parse defensively and test against representative synthetic fixtures.</li>
+  <li>Prioritize reliable message/email decoding and sender/domain matching over adding more features.</li>
 </ul>
 <p><strong>Target:</strong> a reliable, minimal, local macOS utility — not a general-purpose autonomous agent.</p>
 
 </div>
 
 <footer>
-  macOS OTP Agent — Technical Design v1.0 · Local-first · Deterministic · Fail closed
+  macOS OTP Agent — Technical Design v1.1 · Local-first · Deterministic · Fail closed
 </footer>
 
 </body>
