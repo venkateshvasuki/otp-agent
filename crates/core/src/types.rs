@@ -1,10 +1,72 @@
 #![forbid(unsafe_code)]
 
-//! Request/response types for the OTP retrieval protocol.
-// Owned by VAS-50 — stubbed here so the workspace compiles.
+//! Shared types for the OTP retrieval protocol.
+
+use serde::{Deserialize, Serialize};
+use strum::{Display, EnumString};
+
+/// Delivery source of an OTP message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display, EnumString)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum Source {
+    Imessage,
+    Sms,
+    Mail,
+    Gmail,
+}
+
+/// A single OTP candidate extracted from a message.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub code: String,
+    pub source: Source,
+    pub sender: String,
+    /// Unix epoch seconds.
+    pub received_at: i64,
+}
+
+impl std::fmt::Debug for Candidate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Candidate")
+            .field("code", &"***")
+            .field("source", &self.source)
+            .field("sender", &self.sender)
+            .field("received_at", &self.received_at)
+            .finish()
+    }
+}
+
+/// A raw message read from a source, before OTP extraction.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RawMessage {
+    pub source: Source,
+    pub sender: String,
+    /// Unix epoch seconds.
+    pub received_at: i64,
+    pub body: String,
+}
+
+impl std::fmt::Debug for RawMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RawMessage")
+            .field("source", &self.source)
+            .field("sender", &self.sender)
+            .field("received_at", &self.received_at)
+            .field("body", &"***")
+            .finish()
+    }
+}
+
+/// Time constraints for OTP retrieval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeWindow {
+    pub max_age_seconds: u64,
+    pub wait_seconds: u64,
+}
 
 /// A request from the Chrome extension to the native host.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OtpRequest {
     pub action: String,
     pub domain: String,
@@ -13,18 +75,18 @@ pub struct OtpRequest {
     pub delivery_hint: Option<String>,
 }
 
-/// A successful response carrying exactly one OTP.
-#[derive(Clone)]
-pub struct OtpResponse {
+/// The outcome of an OTP retrieval — success or a structured error.
+#[derive(Clone, Serialize)]
+pub struct RetrievalOutcome {
     pub ok: bool,
     pub code: Option<String>,
-    pub source: Option<String>,
+    pub source: Option<Source>,
     pub message: String,
 }
 
-impl std::fmt::Debug for OtpResponse {
+impl std::fmt::Debug for RetrievalOutcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OtpResponse")
+        f.debug_struct("RetrievalOutcome")
             .field("ok", &self.ok)
             .field("code", &self.code.as_ref().map(|_| "***"))
             .field("source", &self.source)
@@ -38,33 +100,113 @@ mod tests {
     use super::*;
 
     #[test]
-    fn debug_masks_otp_code() {
-        let resp = OtpResponse {
+    fn source_display_matches_design() {
+        assert_eq!(Source::Imessage.to_string(), "imessage");
+        assert_eq!(Source::Sms.to_string(), "sms");
+        assert_eq!(Source::Mail.to_string(), "mail");
+        assert_eq!(Source::Gmail.to_string(), "gmail");
+    }
+
+    #[test]
+    fn source_serde_roundtrips() {
+        let cases: &[(Source, &str)] = &[
+            (Source::Imessage, "imessage"),
+            (Source::Sms, "sms"),
+            (Source::Mail, "mail"),
+            (Source::Gmail, "gmail"),
+        ];
+        for &(ref variant, wire) in cases {
+            let json = serde_json::to_string(variant).unwrap();
+            assert_eq!(json, format!("\"{wire}\""));
+            let parsed: Source = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed, *variant);
+        }
+    }
+
+    #[test]
+    fn source_serde_rejects_unknown() {
+        assert!(serde_json::from_str::<Source>("\"unknown\"").is_err());
+        assert!(serde_json::from_str::<Source>("\"IMESSAGE\"").is_err());
+    }
+
+    #[test]
+    fn candidate_debug_masks_otp() {
+        let c = Candidate {
+            code: "123456".into(),
+            source: Source::Sms,
+            sender: "+19998887766".into(),
+            received_at: 1700000000,
+        };
+        let dbg = format!("{:?}", c);
+        assert!(!dbg.contains("123456"), "Debug leaked OTP: {dbg}");
+        assert!(dbg.contains("***"), "Debug should mask code: {dbg}");
+        assert!(dbg.contains("Sms"), "Debug missing source: {dbg}");
+    }
+
+    #[test]
+    fn raw_message_debug_masks_body() {
+        let rm = RawMessage {
+            source: Source::Imessage,
+            sender: "+19998887766".into(),
+            received_at: 1700000000,
+            body: "Your code is 123456".into(),
+        };
+        let dbg = format!("{:?}", rm);
+        assert!(!dbg.contains("123456"), "Debug leaked body: {dbg}");
+        assert!(!dbg.contains("Your code"), "Debug leaked body: {dbg}");
+        assert!(dbg.contains("***"), "Debug should mask body: {dbg}");
+        assert!(dbg.contains("Imessage"), "Debug missing source: {dbg}");
+    }
+
+    #[test]
+    fn retrieval_outcome_debug_masks_code() {
+        let ok_resp = RetrievalOutcome {
             ok: true,
             code: Some("123456".into()),
-            source: Some("messages".into()),
+            source: Some(Source::Mail),
+            message: "One matching recent code found".into(),
+        };
+        let dbg = format!("{:?}", ok_resp);
+        assert!(dbg.contains("ok: true"), "{dbg}");
+        assert!(dbg.contains("\"***\""), "{dbg}");
+        assert!(!dbg.contains("123456"), "Debug leaked OTP: {dbg}");
+
+        let err_resp = RetrievalOutcome {
+            ok: false,
+            code: None,
+            source: None,
+            message: "no_matching_otp".into(),
+        };
+        let dbg = format!("{:?}", err_resp);
+        assert!(dbg.contains("code: None"), "{dbg}");
+    }
+
+    #[test]
+    fn retrieval_outcome_serializes_correctly() {
+        let ok_resp = RetrievalOutcome {
+            ok: true,
+            code: Some("123456".into()),
+            source: Some(Source::Imessage),
             message: "ok".into(),
         };
-        let debugged = format!("{:?}", resp);
-        assert_eq!(
-            debugged,
-            "OtpResponse { ok: true, code: Some(\"***\"), source: Some(\"messages\"), message: \"ok\" }",
-        );
-        assert!(
-            !debugged.contains("123456"),
-            "Debug leaked a code: {debugged}"
-        );
+        let json = serde_json::to_string(&ok_resp).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["ok"], true);
+        assert_eq!(parsed["code"], "123456");
+        assert_eq!(parsed["source"], "imessage");
+        assert_eq!(parsed["message"], "ok");
 
-        let none_resp = OtpResponse {
+        let err_resp = RetrievalOutcome {
             ok: false,
             code: None,
             source: None,
             message: "invalid_request".into(),
         };
-        let none_debugged = format!("{:?}", none_resp);
-        assert_eq!(
-            none_debugged,
-            "OtpResponse { ok: false, code: None, source: None, message: \"invalid_request\" }",
-        );
+        let json = serde_json::to_string(&err_resp).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["ok"], false);
+        assert!(parsed["code"].is_null());
+        assert!(parsed["source"].is_null());
+        assert_eq!(parsed["message"], "invalid_request");
     }
 }
