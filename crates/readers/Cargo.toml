@@ -9,4 +9,5 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+chrono = "0.4"
 otp-core = { path = "../core" }
