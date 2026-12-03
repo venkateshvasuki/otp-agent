@@ -21,6 +21,7 @@ pub fn read_frame<R: Read>(reader: &mut R) -> Result<Option<String>, OtpError> {
             Ok(0) if total == 0 => return Ok(None),
             Ok(0) => return Err(OtpError::InvalidRequest),
             Ok(n) => total += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => return Err(OtpError::InvalidRequest),
         }
     }

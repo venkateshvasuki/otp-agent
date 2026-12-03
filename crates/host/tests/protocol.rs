@@ -50,8 +50,7 @@ fn truncated_frame_missing_body_bytes() {
 }
 
 #[test]
-fn truncated_frame_zero_body_length() {
-    // Valid: 0-length payload should produce empty string.
+fn zero_length_frame_returns_empty() {
     let mut buf = Vec::new();
     buf.extend_from_slice(&0u32.to_le_bytes());
     let mut cursor = Cursor::new(&buf[..]);
@@ -117,19 +116,7 @@ fn write_frame_rejects_overlong_json() {
     let mut buf = Vec::new();
     let result = protocol::write_frame(&mut buf, &payload);
     assert!(matches!(result, Err(OtpError::InvalidRequest)));
-}
-
-#[test]
-fn write_frame_flushes_output() {
-    let input = r#"{"test":true}"#;
-    let mut buf = Vec::new();
-    protocol::write_frame(&mut buf, input).unwrap();
-    // The buffer has content (flush on Vec is a no-op, but write_all already wrote).
-    assert!(!buf.is_empty());
-    // Verify the frame content decodes back correctly.
-    let mut cursor = Cursor::new(&buf[..]);
-    let decoded = protocol::read_frame(&mut cursor).unwrap();
-    assert_eq!(decoded, Some(input.to_string()));
+    assert!(buf.is_empty());
 }
 
 #[test]
@@ -154,13 +141,4 @@ fn multiple_frames_read_sequentially() {
     // No more frames.
     let drained = protocol::read_frame(&mut cursor).unwrap();
     assert_eq!(drained, None);
-}
-
-#[test]
-fn write_frame_rejects_exact_max_plus_one() {
-    let payload = "x".repeat((MAX_FRAME_SIZE + 1) as usize);
-    let mut buf = Vec::new();
-    let result = protocol::write_frame(&mut buf, &payload);
-    assert!(matches!(result, Err(OtpError::InvalidRequest)));
-    assert!(buf.is_empty());
 }
