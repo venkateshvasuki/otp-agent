@@ -38,9 +38,9 @@ test concurrently with theirs. (`cargo test` keeps its default test threads.)
   | `crates/host` | `otp-host` | binary |
 
   So a path is `crates/core/src/...` and a command is `cargo test -p otp-core`.
-- Library code lives in each crate's `src/`. The only binary is `crates/host/src/main.rs`; `otp-host` is a
-  binary crate, not library-only. Integration tests live in `crates/<dir>/tests/`; unit tests live beside the
-  code under `#[cfg(test)]`.
+- Library code lives in each crate's `src/`. `otp-host` builds the binary (`crates/host/src/main.rs`);
+  `otp-core` and `otp-readers` are the libraries. Integration tests live in `crates/<dir>/tests/`; unit tests
+  live beside the code under `#[cfg(test)]`.
 - Test fixtures live in `crates/<dir>/tests/fixtures/`. They are synthetic only — never commit a real OTP, a
   real message body or any real mail content (design §10).
 - The Chrome extension lives in `extension/`. The TLA+ spec lives in `docs/tla/`.
