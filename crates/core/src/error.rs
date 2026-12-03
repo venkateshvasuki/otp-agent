@@ -1,13 +1,25 @@
 #![forbid(unsafe_code)]
 
 //! Error catalog for the OTP retrieval pipeline.
-// Owned by VAS-50 — stubbed here so the workspace compiles.
 
+use serde::{Deserialize, Serialize};
 use strum::{Display, EnumIter, EnumString, IntoStaticStr};
 
 /// Error conditions that can occur during OTP retrieval.
-#[derive(Debug, Clone, PartialEq, Eq, Display, EnumString, IntoStaticStr, EnumIter)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Display,
+    EnumString,
+    IntoStaticStr,
+    EnumIter,
+    Serialize,
+    Deserialize,
+)]
 #[strum(serialize_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum OtpError {
     InvalidRequest,
