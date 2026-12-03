@@ -1,0 +1,13 @@
+{
+  "name": "otp-agent-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chrome MV3 extension for OTP Agent",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "jsdom": "^26.0.0",
+    "vitest": "^3.2.4"
+  }
+}
