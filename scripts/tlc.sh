@@ -19,9 +19,10 @@ mkdir -p "$CACHE_DIR"
 
 if [ ! -f "$JAR" ]; then
   echo "==> Downloading tla2tools.jar v${TLA2TOOLS_VERSION} ..."
-  curl -fSL --retry 3 --connect-timeout 30 --max-time 120 -o "$JAR" "$TLA2TOOLS_URL"
+  curl -fSL --retry 3 --connect-timeout 30 --max-time 120 -o "${JAR}.part" "$TLA2TOOLS_URL"
   echo "==> Verifying SHA-256 ..."
-  echo "${TLA2TOOLS_SHA256}  ${JAR}" | shasum -a 256 -c -
+  echo "${TLA2TOOLS_SHA256}  ${JAR}.part" | shasum -a 256 -c -
+  mv "${JAR}.part" "$JAR"
 fi
 
 echo "==> Running TLC on OTPAgent.tla ..."
