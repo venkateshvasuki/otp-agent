@@ -3,9 +3,18 @@
 //! Deterministic OTP extraction from message text.
 
 /// A numeric OTP code extracted from a message body.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ExtractedCode {
+    /// The candidate code as a string of ASCII digits.
     pub code: String,
+}
+
+impl std::fmt::Debug for ExtractedCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExtractedCode")
+            .field("code", &"***")
+            .finish()
+    }
 }
 
 /// OTP-related keywords that signal a message carries a verification code (case-insensitive).
@@ -35,6 +44,10 @@ const NON_OTP_TERMS: &[&str] = &[
 const CURRENCY_SYMBOLS: &[char] = &['$', '€', '£', '¥'];
 const CURRENCY_CODES: &[&str] = &["usd", "eur", "gbp"];
 
+/// Bytes of surrounding context examined by each guardrail.
+/// Small enough to be cheap; large enough to catch adjacent labels.
+const CONTEXT_WINDOW_BYTES: usize = 20;
+
 /// Extracts candidate OTP codes (4–8 digit numeric sequences) from `text`.
 ///
 /// Returns zero or more candidates. A message must contain at least one
@@ -42,10 +55,13 @@ const CURRENCY_CODES: &[&str] = &["usd", "eur", "gbp"];
 /// phone numbers, dates, currency amounts, or transaction IDs are skipped
 /// (heuristic guardrails).  The caller — the matching engine — decides
 /// ambiguity when multiple codes are returned.
+///
+/// An 8-digit run starting with `19` or `20` is treated as a YYYYMMDD date
+/// and never extracted.  This false-rejects ~2% of legitimate 8-digit OTPs
+/// that happen to start with those prefixes; the system fails closed.
 pub fn extract_codes(text: &str) -> Vec<ExtractedCode> {
     let lower = text.to_lowercase();
 
-    // No OTP keyword → no codes at all.
     if !OTP_KEYWORDS.iter().any(|kw| lower.contains(kw)) {
         return vec![];
     }
@@ -72,40 +88,26 @@ pub fn extract_codes(text: &str) -> Vec<ExtractedCode> {
 
         let digits = &text[start..i];
 
-        // YYYYMMDD dates: 8-digit number starting with 19 or 20.
-        if len == 8 && (digits.starts_with("19") || digits.starts_with("20")) {
+        // 8-digit runs starting with 19 or 20 are YYYYMMDD dates.
+        if dates_like_yyyymmdd(digits, len) {
             continue;
         }
 
-        // Context window for guardrails.
-        let ctx_start = start.saturating_sub(20);
-        let ctx_end = (i + 20).min(text.len());
-        let ctx = &lower[ctx_start..ctx_end];
-
-        // Currency: symbol or code immediately before digits.
-        let before = &lower[ctx_start..start];
-        if CURRENCY_SYMBOLS.iter().any(|s| before.ends_with(*s)) {
-            continue;
-        }
-        if CURRENCY_CODES
-            .iter()
-            .any(|code| before.trim_end().ends_with(code))
-        {
+        if currency_prefix(text, start) {
             continue;
         }
 
-        // Non-OTP terms nearby.
-        if NON_OTP_TERMS.iter().any(|t| ctx.contains(t)) {
+        let ctx_window = context_window(text, start, i);
+        if non_otp_term_nearby(&ctx_window) {
             continue;
         }
 
-        // Phone number: digit groups connected by hyphens or dots.
         if is_part_of_phone_group(text, start, i) {
             continue;
         }
 
-        // Date pattern: digit group adjacent to '/' or '-' with digits on both sides.
-        if is_date_pattern(&text[ctx_start..ctx_end], start - ctx_start, i - ctx_start) {
+        let cws = ctx_window_start(text, start);
+        if is_date_pattern(&ctx_window, start - cws, i - cws) {
             continue;
         }
 
@@ -117,13 +119,64 @@ pub fn extract_codes(text: &str) -> Vec<ExtractedCode> {
     codes
 }
 
+/// Returns the window-start byte offset, floored to a char boundary.
+fn ctx_window_start(text: &str, start: usize) -> usize {
+    let raw = start.saturating_sub(CONTEXT_WINDOW_BYTES);
+    floor_char_boundary(text, raw)
+}
+
+/// Returns a lowercase context window around `start..end`, clamped to char boundaries.
+fn context_window(text: &str, start: usize, end: usize) -> String {
+    let cs = ctx_window_start(text, start);
+    let ce = ceil_char_boundary(
+        text,
+        end.saturating_add(CONTEXT_WINDOW_BYTES).min(text.len()),
+    );
+    text[cs..ce].to_lowercase()
+}
+
+/// Walk backward from `pos` to a char boundary (or 0).
+fn floor_char_boundary(text: &str, pos: usize) -> usize {
+    let mut p = pos.min(text.len());
+    while p > 0 && !text.is_char_boundary(p) {
+        p -= 1;
+    }
+    p
+}
+
+/// Walk forward from `pos` to the next char boundary (or text.len()).
+fn ceil_char_boundary(text: &str, pos: usize) -> usize {
+    let mut p = pos;
+    while p < text.len() && !text.is_char_boundary(p) {
+        p += 1;
+    }
+    p
+}
+
+fn dates_like_yyyymmdd(digits: &str, len: usize) -> bool {
+    len == 8 && (digits.starts_with("19") || digits.starts_with("20"))
+}
+
+fn currency_prefix(text: &str, start: usize) -> bool {
+    let cs = ctx_window_start(text, start);
+    let before = &text[cs..start];
+    let lower = before.to_lowercase();
+    CURRENCY_SYMBOLS.iter().any(|s| before.ends_with(*s))
+        || CURRENCY_CODES
+            .iter()
+            .any(|code| lower.trim_end().ends_with(code))
+}
+
+fn non_otp_term_nearby(ctx_lower: &str) -> bool {
+    NON_OTP_TERMS.iter().any(|t| ctx_lower.contains(t))
+}
+
 /// Returns true when the digit span at `start..end` is connected to
 /// adjacent digit groups by phone-number separators (`-` or `.`).
 fn is_part_of_phone_group(text: &str, start: usize, end: usize) -> bool {
     let before = &text[..start];
     let after = &text[end..];
 
-    // Hyphen or dot immediately before → check for digits before the separator.
     if before.ends_with('-') || before.ends_with('.') {
         let pre_sep = before[..before.len() - 1].trim_end();
         if pre_sep.ends_with(|c: char| c.is_ascii_digit()) {
@@ -131,7 +184,6 @@ fn is_part_of_phone_group(text: &str, start: usize, end: usize) -> bool {
         }
     }
 
-    // Hyphen or dot immediately after → check for digits after the separator.
     if after.starts_with('-') || after.starts_with('.') {
         let post_sep = after[1..].trim_start();
         if post_sep.starts_with(|c: char| c.is_ascii_digit()) {
@@ -139,7 +191,6 @@ fn is_part_of_phone_group(text: &str, start: usize, end: usize) -> bool {
         }
     }
 
-    // Leading `+` or `(` before the digit group (with possible whitespace).
     if before.trim_end().ends_with('+') || before.trim_end().ends_with('(') {
         return true;
     }
@@ -152,7 +203,6 @@ fn is_part_of_phone_group(text: &str, start: usize, end: usize) -> bool {
 fn is_date_pattern(ctx: &str, rel_start: usize, rel_end: usize) -> bool {
     let b = ctx.as_bytes();
 
-    // Separator *before* with a digit before it.
     if rel_start > 1
         && (b[rel_start - 1] == b'/' || b[rel_start - 1] == b'-')
         && b[rel_start - 2].is_ascii_digit()
@@ -160,7 +210,6 @@ fn is_date_pattern(ctx: &str, rel_start: usize, rel_end: usize) -> bool {
         return true;
     }
 
-    // Separator *after* with a digit after it.
     if rel_end + 1 < ctx.len()
         && (b[rel_end] == b'/' || b[rel_end] == b'-')
         && b[rel_end + 1].is_ascii_digit()
@@ -238,6 +287,18 @@ mod tests {
         assert_eq!(codes[0].code, "123456");
     }
 
+    // ── Debug masking ──
+
+    #[test]
+    fn extracted_code_debug_masks_code() {
+        let c = ExtractedCode {
+            code: "123456".into(),
+        };
+        let dbg = format!("{:?}", c);
+        assert!(!dbg.contains("123456"), "Debug leaked OTP: {dbg}");
+        assert!(dbg.contains("***"), "Debug should mask code: {dbg}");
+    }
+
     // ── length bounds ──
 
     #[test]
@@ -287,6 +348,13 @@ mod tests {
         assert_eq!(codes, vec![]);
     }
 
+    #[test]
+    fn extracts_8_digit_non_date() {
+        let codes = extract_codes("OTP: 99123456");
+        assert_eq!(codes.len(), 1);
+        assert_eq!(codes[0].code, "99123456");
+    }
+
     // ── multiple codes ──
 
     #[test]
@@ -310,8 +378,6 @@ mod tests {
 
     #[test]
     fn rejects_hyphenated_phone() {
-        // "Call 555-123-4567. Your OTP is 7890." — the phone digits should not be
-        // extracted even though an OTP keyword is present.
         let codes = extract_codes("Verification code 555-123-4567");
         assert!(codes.is_empty(), "should reject hyphenated phone groups");
     }
@@ -331,14 +397,14 @@ mod tests {
     // ── date rejection ──
 
     #[test]
-    fn rejects_slash_date() {
+    fn code_next_to_slash_date_still_extracted() {
         let codes = extract_codes("Your OTP code for 12/31/2024 is 123456");
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "123456");
     }
 
     #[test]
-    fn rejects_dash_date() {
+    fn code_next_to_dash_date_still_extracted() {
         let codes = extract_codes("Login code sent on 2024-12-31: 123456");
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "123456");
@@ -346,14 +412,12 @@ mod tests {
 
     #[test]
     fn rejects_yyyymmdd_date() {
-        // 20241231 looks like a date, not an OTP.
         let codes = extract_codes("Your OTP: 20241231");
         assert!(codes.is_empty(), "should reject YYYYMMDD date");
     }
 
     #[test]
     fn rejects_19xx_date() {
-        // 19991231 — a date from the past.
         let codes = extract_codes("One-time password: 19991231");
         assert!(codes.is_empty(), "should reject 19xx date");
     }
@@ -454,5 +518,28 @@ mod tests {
         let codes = extract_codes("OTP 1234");
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "1234");
+    }
+
+    // ── multi-byte safety ──
+
+    #[test]
+    fn emoji_before_otp_no_panic() {
+        let codes = extract_codes("😀😀😀😀😀😀😀 OTP 1234");
+        assert_eq!(codes.len(), 1);
+        assert_eq!(codes[0].code, "1234");
+    }
+
+    #[test]
+    fn emoji_after_otp_no_panic() {
+        let codes = extract_codes("OTP: 123456 😊😊😊😊😊😊");
+        assert_eq!(codes.len(), 1);
+        assert_eq!(codes[0].code, "123456");
+    }
+
+    #[test]
+    fn turkish_i_lowercase_no_panic() {
+        let codes = extract_codes("aaaaaaaaaaaaaaaİ123456 otp");
+        assert_eq!(codes.len(), 1);
+        assert_eq!(codes[0].code, "123456");
     }
 }
