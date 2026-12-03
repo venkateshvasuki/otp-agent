@@ -18,6 +18,7 @@ const NON_OTP_TYPES = new Set([
   "file",
   "image",
   "reset",
+  "search",
   "color",
   "range",
 ]);
@@ -25,21 +26,26 @@ const NON_OTP_TYPES = new Set([
 /**
  * Returns all OTP-relevant input elements in `root`.
  *
- * Detection priority (first match wins):
- * 1. `autocomplete="one-time-code"`
- * 2. name, id, or placeholder contains an OTP keyword (case-insensitive)
- * 3. accessible label (aria-label, <label for>, aria-labelledby) contains a keyword
+ * Detection filters, applied in order (fail-closed):
+ * 1. Type filter: non-OTP input types are rejected immediately.
+ * 2. `autocomplete` token list contains "one-time-code" (case-insensitive).
+ * 3. name, id, or placeholder contains an OTP keyword (case-insensitive).
+ * 4. Accessible label (aria-label, <label for>, aria-labelledby) contains a keyword.
+ *
+ * When `root` is an Element, label lookups are scoped to `root`.
+ * When `root` is the document, label lookups are document-global.
  */
 export function detectOTPInputs(root = document) {
   const inputs = root.querySelectorAll("input:not([type='hidden'])");
-  return Array.from(inputs).filter(isOTPInput);
+  return Array.from(inputs).filter((input) => isOTPInput(input, root));
 }
 
-function isOTPInput(input) {
+function isOTPInput(input, root) {
   const type = (input.type || "text").toLowerCase();
   if (NON_OTP_TYPES.has(type)) return false;
 
-  if (input.autocomplete === "one-time-code") return true;
+  const autocomplete = (input.autocomplete || "").toLowerCase();
+  if (autocomplete.split(/\s+/).includes("one-time-code")) return true;
 
   const name = (input.name || "").toLowerCase();
   const id = (input.id || "").toLowerCase();
@@ -48,14 +54,14 @@ function isOTPInput(input) {
     return true;
   }
 
-  return hasOTPLabel(input);
+  return hasOTPLabel(input, root);
 }
 
 function keywordMatch(str) {
   return OTP_KEYWORDS.some((kw) => str.includes(kw));
 }
 
-function hasOTPLabel(input) {
+function hasOTPLabel(input, root) {
   const ariaLabel = (input.getAttribute("aria-label") || "").toLowerCase();
   if (keywordMatch(ariaLabel)) return true;
 
@@ -68,10 +74,17 @@ function hasOTPLabel(input) {
   const labelledBy = input.getAttribute("aria-labelledby");
   if (labelledBy) {
     for (const refId of labelledBy.split(/\s+/)) {
-      const el = document.getElementById(refId);
+      const el = resolveById(root, refId);
       if (el && keywordMatch(el.textContent.toLowerCase())) return true;
     }
   }
 
   return false;
+}
+
+function resolveById(root, id) {
+  if (root.getElementById) {
+    return root.getElementById(id);
+  }
+  return root.querySelector('[id="' + id + '"]');
 }
