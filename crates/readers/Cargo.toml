@@ -1,0 +1,9 @@
+[package]
+name = "otp-readers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+otp-core = { path = "../core" }
