@@ -3,10 +3,10 @@
 //! Error catalog for the OTP retrieval pipeline.
 // Owned by VAS-50 — stubbed here so the workspace compiles.
 
-use strum::{Display, EnumString, IntoStaticStr};
+use strum::{Display, EnumIter, EnumString, IntoStaticStr};
 
 /// Error conditions that can occur during OTP retrieval.
-#[derive(Debug, Clone, PartialEq, Eq, Display, EnumString, IntoStaticStr)]
+#[derive(Debug, Clone, PartialEq, Eq, Display, EnumString, IntoStaticStr, EnumIter)]
 #[strum(serialize_all = "snake_case")]
 #[non_exhaustive]
 pub enum OtpError {
@@ -33,6 +33,7 @@ impl OtpError {
 mod tests {
     use super::*;
     use std::str::FromStr;
+    use strum::IntoEnumIterator;
 
     /// The ten error-catalog strings from DESIGN.md §5, in order of definition.
     const CATALOG: &[(&str, OtpError)] = &[
@@ -49,52 +50,45 @@ mod tests {
     ];
 
     #[test]
-    fn display_produces_catalog_strings() {
+    fn enum_iter_count_matches_catalog() {
+        assert_eq!(
+            OtpError::iter().count(),
+            CATALOG.len(),
+            "OtpError variant count must equal CATALOG length"
+        );
+    }
+
+    #[test]
+    fn string_representations_match_catalog() {
         for &(catalog, ref variant) in CATALOG {
             assert_eq!(
                 variant.to_string(),
                 catalog,
                 "Display string mismatch for {catalog}"
             );
-        }
-    }
-
-    #[test]
-    fn message_produces_catalog_strings() {
-        for &(catalog, ref variant) in CATALOG {
             assert_eq!(
                 variant.message(),
                 catalog,
                 "message() mismatch for {catalog}"
             );
+            let s: &'static str = variant.into();
+            assert_eq!(s, catalog, "IntoStaticStr mismatch for {catalog}");
         }
     }
 
     #[test]
     fn from_str_roundtrips_catalog_strings() {
         for &(catalog, ref variant) in CATALOG {
-            let parsed = OtpError::from_str(catalog)
-                .unwrap_or_else(|e| panic!("FromStr failed for '{catalog}': {e}"));
+            let parsed = OtpError::from_str(catalog).unwrap();
             assert_eq!(parsed, *variant, "FromStr mismatch for {catalog}");
         }
     }
 
     #[test]
-    fn message_eq_display_for_all_variants() {
-        for (_, variant) in CATALOG {
-            assert_eq!(
-                variant.to_string(),
-                variant.message(),
-                "message() and Display disagree for {variant:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn into_static_str_matches_catalog() {
-        for &(catalog, ref variant) in CATALOG {
-            let s: &'static str = variant.into();
-            assert_eq!(s, catalog, "IntoStaticStr mismatch for {catalog}");
-        }
+    fn from_str_rejects_bogus_string() {
+        assert!(
+            OtpError::from_str("not_an_error").is_err(),
+            "FromStr should reject a bogus string"
+        );
     }
 }
