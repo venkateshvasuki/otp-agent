@@ -8,10 +8,10 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/venkateshvasuki/otp-agent"
 
-[workspace.lints.clippy]
-# Safety-critical lints kept as errors (AGENTS.md safe-Rust rule).
+[workspace.lints.rust]
 unsafe_code = "forbid"
-# Correctness lints.
+
+[workspace.lints.clippy]
 unwrap_used = "warn"
 expect_used = "warn"
 
