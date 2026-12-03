@@ -12,8 +12,8 @@ SPEC_DIR="$REPO_ROOT/docs/tla"
 
 TLA2TOOLS_VERSION="1.8.0"
 TLA2TOOLS_URL="https://github.com/tlaplus/tlaplus/releases/download/v${TLA2TOOLS_VERSION}/tla2tools.jar"
-# SHA-256 of the pinned tla2tools.jar v1.8.0.
-TLA2TOOLS_SHA256="71c10e61d3ffe3b55549a9915142f5e2da106449d83119ee5418524ac719aae7"
+# SHA-256 of the pinned tla2tools.jar v1.8.0 — upstream asset replaced 2026-12-03.
+TLA2TOOLS_SHA256="05d7411488abe0abaa2a9f6c8cbb2a1cfa5003e25775b3b8e4c80999bb32f63e"
 
 mkdir -p "$CACHE_DIR"
 
@@ -21,7 +21,13 @@ if [ ! -f "$JAR" ]; then
   echo "==> Downloading tla2tools.jar v${TLA2TOOLS_VERSION} ..."
   curl -fSL --retry 3 --connect-timeout 30 --max-time 120 -o "${JAR}.part" "$TLA2TOOLS_URL"
   echo "==> Verifying SHA-256 ..."
-  echo "${TLA2TOOLS_SHA256}  ${JAR}.part" | shasum -a 256 -c -
+  ACTUAL_SHA256=$(shasum -a 256 "${JAR}.part" | cut -d' ' -f1)
+  if [ "$ACTUAL_SHA256" != "$TLA2TOOLS_SHA256" ]; then
+    echo "SHA-256 mismatch!" >&2
+    echo "  expected: $TLA2TOOLS_SHA256" >&2
+    echo "  actual:   $ACTUAL_SHA256" >&2
+    exit 1
+  fi
   mv "${JAR}.part" "$JAR"
 fi
 
