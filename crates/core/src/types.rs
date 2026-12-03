@@ -46,28 +46,25 @@ mod tests {
             message: "ok".into(),
         };
         let debugged = format!("{:?}", resp);
-        assert!(
-            debugged.contains("***"),
-            "Debug should mask the code: {debugged}"
+        assert_eq!(
+            debugged,
+            "OtpResponse { ok: true, code: Some(\"***\"), source: Some(\"messages\"), message: \"ok\" }",
         );
         assert!(
             !debugged.contains("123456"),
             "Debug leaked a code: {debugged}"
         );
-    }
 
-    #[test]
-    fn debug_shows_none_for_empty_code() {
-        let resp = OtpResponse {
+        let none_resp = OtpResponse {
             ok: false,
             code: None,
             source: None,
             message: "invalid_request".into(),
         };
-        let debugged = format!("{:?}", resp);
-        assert!(
-            debugged.contains("None"),
-            "Debug should show None: {debugged}"
+        let none_debugged = format!("{:?}", none_resp);
+        assert_eq!(
+            none_debugged,
+            "OtpResponse { ok: false, code: None, source: None, message: \"invalid_request\" }",
         );
     }
 }
