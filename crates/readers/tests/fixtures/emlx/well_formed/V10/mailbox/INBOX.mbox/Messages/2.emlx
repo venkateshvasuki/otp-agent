@@ -1,0 +1,16 @@
+220
+From: "Acme Services" <otp@acme.org>
+Date: Thu, 03 Dec 2026 17:00:00 +0000
+Subject: OTP: 789012
+Message-ID: <def456@acme.org>
+Content-Type: text/html; charset="utf-8"
+
+<html><body><p>Your OTP is 789012</p></body></html>
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>date-last-viewed</key>
+<date>2026-12-03T10:01:00Z</date>
+</dict>
+</plist>
