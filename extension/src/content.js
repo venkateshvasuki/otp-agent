@@ -1,16 +1,38 @@
 import { detectOTPInputs } from "./detector.js";
 import { requestOTP } from "./messaging.js";
 import { fillOTPField } from "./fill.js";
+import { observeOTPFields } from "./observer.js";
 
-async function tryAutofill() {
+/** One in-flight request per tab: the href at request start, or null. */
+let pending = null;
+
+/**
+ * Best-effort autofill: detect an OTP field, request a code from the
+ * native host, and fill the field with the returned code.
+ */
+export async function tryAutofill() {
   const inputs = detectOTPInputs();
   if (inputs.length === 0) return;
 
   const firstEmpty = inputs.find((el) => el.value === "");
   if (!firstEmpty) return;
 
-  const domain = window.location.hostname;
-  const response = await requestOTP(domain);
+  // Cooldown: one request in-flight at a time.
+  if (pending) return;
+
+  pending = window.location.href;
+  const requestHref = pending;
+
+  let response;
+  try {
+    response = await requestOTP(window.location.hostname);
+  } finally {
+    pending = null;
+  }
+
+  // Navigation cancellation: href changed while in-flight.
+  if (requestHref !== window.location.href) return;
+
   if (!response || !response.ok) {
     if (response && response.message) {
       console.debug("OTP Agent:", response.message);
@@ -36,4 +58,10 @@ export function validateOTPCode(code) {
 }
 
 tryAutofill();
+observeOTPFields(() => tryAutofill());
 
+// Reset the in-flight guard on bfcache restore so a stale pending
+// value from before the freeze does not pass the check after restore.
+addEventListener("pageshow", (e) => {
+  if (e.persisted) pending = null;
+});
