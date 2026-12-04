@@ -2,11 +2,11 @@
 
 //! Typedstream-attributedBody decoder for Messages content.
 //!
-//! Scans the attributedBody blob for a streamtyped header, then locates
-//! the first NSString or NSMutableString and extracts its payload. The
-//! parser follows the format described by published typedstream analyses:
-//! `04 <len> "streamtyped" 81 <version>` header, followed by tag-encoded
-//! class definitions and object instances delimited by `2B` ('+') markers.
+//! Validates the `04 <len> "streamtyped" 81 <version>` header, then
+//! scans forward for an `NSString` or `NSMutableString` class literal and
+//! extracts the string payload that follows the class's `2B` instance marker.
+//! The length prefix uses Apple's typedstream varint convention:
+//! `00..7F` literal, `81` = uint16 LE, `82` = uint32 LE.
 
 /// Attempts to decode an attributedBody typedstream blob into plain text.
 ///
@@ -37,9 +37,9 @@ fn skip_streamtyped_header(data: &[u8]) -> Option<usize> {
     lit_end.checked_add(1) // skip past the 0x81 version byte
 }
 
-/// Scans forward from `start` for the class name, then advances past the
-/// class-version byte and looks for the `2B` instance marker to extract a
-/// varint-prefixed UTF-8 string.
+/// Scans forward from `start` for the class name, then advances past it
+/// and looks for the `2B` instance marker to extract a varint-prefixed
+/// UTF-8 string.
 fn find_and_extract_nsstring(data: &[u8], start: usize) -> Option<String> {
     let names: &[&[u8]] = &[b"NSString", b"NSMutableString"];
     for needle in names {
@@ -50,32 +50,22 @@ fn find_and_extract_nsstring(data: &[u8], start: usize) -> Option<String> {
     None
 }
 
-/// Locates a class-name match, jumps to its `2B` instance marker, and
-/// reads the string payload.
+/// Locates a class-name literal, then finds the next `2B` ('+') instance
+/// marker and reads the payload that follows.
+///
+/// The `2B` search is a heuristic — it assumes the first `+` after the
+/// class name is the real instance marker. Apple's stream has tag bytes
+/// and other class names between the definition and the instance; a `+`
+/// byte inside another object's data before the real marker would misread.
+/// Harm is low: a wrong body yields no OTP.
 fn extract_from_class(data: &[u8], start: usize, class_name: &[u8]) -> Option<String> {
-    let name_pos = find_subsequence(data, start, class_name)?;
+    let name_pos = crate::mime::memmem(&data[start..], class_name)? + start;
 
     let scan_from = name_pos + class_name.len();
-    let marker = find_subsequence(data, scan_from, &[0x2B])?;
+    let marker = crate::mime::memmem(&data[scan_from..], &[0x2B])? + scan_from;
     let payload_start = marker + 1;
 
     read_varint_string(data, payload_start)
-}
-
-/// Linear scan for a byte subsequence.
-fn find_subsequence(data: &[u8], start: usize, pat: &[u8]) -> Option<usize> {
-    if pat.is_empty() || data.len() < pat.len() {
-        return None;
-    }
-    let end = data.len() - pat.len();
-    let mut i = start;
-    while i <= end {
-        if data[i..].starts_with(pat) {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
 }
 
 /// Read a typedstream varint-encoded length followed by that many UTF-8 bytes.
@@ -112,7 +102,7 @@ mod tests {
     use super::*;
 
     /// Minimal valid streamtyped header + class preamble for inline tests.
-    fn blob_with_payload(suffix: &[u8]) -> Vec<u8> {
+    fn blob_with_suffix(suffix: &[u8]) -> Vec<u8> {
         let mut h = vec![0x04, 0x0B];
         h.extend_from_slice(b"streamtyped");
         h.extend_from_slice(&[0x81, 0xE8, 0x03]); // version 1000 LE
@@ -134,9 +124,7 @@ mod tests {
 
     #[test]
     fn wrong_magic_returns_none() {
-        let blob = [
-            0x05, 0x0B, b's', b't', b'r', b'e', b'a', b'm', b't', b'y', b'p', b'e', b'd',
-        ];
+        let blob = [0x05, 0x0B, b's', b't'];
         assert_eq!(decode_attributed_body(&blob), None);
     }
 
@@ -152,14 +140,14 @@ mod tests {
 
     #[test]
     fn varint_literal_small() {
-        let blob = blob_with_payload(b"NSString\x01\x2B\x04test");
+        let blob = blob_with_suffix(b"NSString\x01\x2B\x04test");
         assert_eq!(decode_attributed_body(&blob).as_deref(), Some("test"));
     }
 
     #[test]
     fn varint_81_uint16() {
         let text = "ab".repeat(100); // 200 chars, needs uint16
-        let mut blob = blob_with_payload(b"NSString\x01\x2B\x81");
+        let mut blob = blob_with_suffix(b"NSString\x01\x2B\x81");
         blob.push((text.len() & 0xFF) as u8);
         blob.push(((text.len() >> 8) & 0xFF) as u8);
         blob.extend_from_slice(text.as_bytes());
@@ -171,7 +159,7 @@ mod tests {
 
     #[test]
     fn varint_82_uint32() {
-        let blob = blob_with_payload(b"NSString\x01\x2B\x82\x10\x00\x00\x00hwllo-world-1234");
+        let blob = blob_with_suffix(b"NSString\x01\x2B\x82\x10\x00\x00\x00hwllo-world-1234");
         assert_eq!(
             decode_attributed_body(&blob).as_deref(),
             Some("hwllo-world-1234")
@@ -180,13 +168,40 @@ mod tests {
 
     #[test]
     fn bad_utf8_returns_none() {
-        let blob = blob_with_payload(b"NSString\x01\x2B\x02\xFF\xFE");
+        let blob = blob_with_suffix(b"NSString\x01\x2B\x02\xFF\xFE");
         assert_eq!(decode_attributed_body(&blob), None);
     }
 
     #[test]
     fn ns_mutable_string_extracted() {
-        let blob = blob_with_payload(b"NSMutableString\x01\x2B\x05hello");
+        let blob = blob_with_suffix(b"NSMutableString\x01\x2B\x05hello");
         assert_eq!(decode_attributed_body(&blob).as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn truncated_mid_body_returns_none() {
+        // Valid header and class marker, but length claims 200 bytes
+        // and stream ends after only 5.
+        let mut blob = blob_with_suffix(b"NSString\x01\x2B\x81\xC8\x00");
+        blob.extend_from_slice(b"short");
+        assert_eq!(decode_attributed_body(&blob), None);
+    }
+
+    #[test]
+    fn unknown_length_prefix_returns_none() {
+        // 0x80 is not a valid typedstream varint prefix.
+        let blob = blob_with_suffix(b"NSString\x01\x2B\x80");
+        assert_eq!(decode_attributed_body(&blob), None);
+    }
+
+    #[test]
+    fn marker_missing_after_class_returns_none() {
+        // Header + "NSString" but no 0x2B instance marker.
+        let mut blob = vec![0x04, 0x0B];
+        blob.extend_from_slice(b"streamtyped");
+        blob.extend_from_slice(&[0x81, 0xE8, 0x03]);
+        blob.extend_from_slice(b"NSString\x01");
+        // Ends here — no 0x2B.
+        assert_eq!(decode_attributed_body(&blob), None);
     }
 }

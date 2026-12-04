@@ -323,7 +323,7 @@ fn strip_html(html: &str) -> String {
     }
 }
 
-fn memmem(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+pub(crate) fn memmem(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
