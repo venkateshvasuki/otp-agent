@@ -12,8 +12,8 @@
 /// domain is empty.
 pub fn extract_sender_domain(from: &str) -> Option<String> {
     let addr = extract_addr(from);
-    let addr = strip_trailing_comment(&addr);
     let (_, domain) = addr.rsplit_once('@')?;
+    let domain = strip_trailing_comment(domain);
     if domain.is_empty() {
         return None;
     }
@@ -41,13 +41,19 @@ fn extract_addr(from: &str) -> String {
 }
 
 /// Strips a trailing RFC 5322 comment `(text)` including any
-/// whitespace before it.
-fn strip_trailing_comment(addr: &str) -> &str {
-    if let Some(pos) = addr.rfind('(') {
-        let before = &addr[..pos];
-        before.trim_end()
+/// whitespace before it. Called only on the domain portion of an
+/// already-extracted address.
+fn strip_trailing_comment(s: &str) -> &str {
+    if let Some(pos) = s.rfind('(') {
+        let before = &s[..pos];
+        let trimmed = before.trim_end();
+        if trimmed.is_empty() {
+            s
+        } else {
+            trimmed
+        }
     } else {
-        addr
+        s
     }
 }
 
@@ -59,7 +65,7 @@ fn strip_trailing_comment(addr: &str) -> &str {
 pub fn make_dedup_key(message_id: Option<&str>, path: &str, received_at: i64) -> String {
     message_id
         .filter(|id| !id.trim().is_empty())
-        .map(|id| id.to_string())
+        .map(|id| id.trim().to_string())
         .unwrap_or_else(|| format!("{}:{}", path, received_at))
 }
 
@@ -125,6 +131,14 @@ mod tests {
     fn domain_strips_trailing_comment() {
         assert_eq!(
             extract_sender_domain("noreply@acme.org (Acme Inc)").as_deref(),
+            Some("acme.org")
+        );
+    }
+
+    #[test]
+    fn domain_display_name_no_brackets_with_paren() {
+        assert_eq!(
+            extract_sender_domain("Acme (OTP) otp@acme.org").as_deref(),
             Some("acme.org")
         );
     }
@@ -234,6 +248,13 @@ mod tests {
         let k1 = make_dedup_key(Some("   "), "/a.emlx", 100);
         let k2 = make_dedup_key(Some("   "), "/b.emlx", 100);
         assert_ne!(k1, k2);
+    }
+
+    #[test]
+    fn dedup_padded_id_is_trimmed() {
+        let k1 = make_dedup_key(Some(" id@x "), "/a.emlx", 100);
+        let k2 = make_dedup_key(Some("id@x"), "/b.emlx", 200);
+        assert_eq!(k1, k2, "padded Message-ID should be trimmed to match");
     }
 
     // ── is_in_window ───────────────────────────────────────────
