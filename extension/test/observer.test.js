@@ -99,6 +99,7 @@ describe("request cooldown and navigation cancellation", () => {
       value: {
         hostname: "example.com",
         href: "https://example.com/login",
+        protocol: "https:",
       },
       writable: true,
       configurable: true,

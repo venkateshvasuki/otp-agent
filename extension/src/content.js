@@ -2,6 +2,7 @@ import { detectOTPInputs } from "./detector.js";
 import { requestOTP } from "./messaging.js";
 import { fillOTPField } from "./fill.js";
 import { observeOTPFields } from "./observer.js";
+import { surfaceError } from "./errors.js";
 
 /** One in-flight request per tab: the href at request start, or null. */
 let pending = null;
@@ -11,9 +12,13 @@ let pending = null;
  * native host, and fill the field with the returned code.
  */
 export async function tryAutofill() {
+  // Design §7: accept only http: and https: pages.
+  if (!isAllowedScheme(window.location.protocol)) return;
+
   const inputs = detectOTPInputs();
   if (inputs.length === 0) return;
 
+  // Safety: never overwrite a field that already has a value.
   const firstEmpty = inputs.find((el) => el.value === "");
   if (!firstEmpty) return;
 
@@ -34,9 +39,7 @@ export async function tryAutofill() {
   if (requestHref !== window.location.href) return;
 
   if (!response || !response.ok) {
-    if (response && response.message) {
-      console.debug("OTP Agent:", response.message);
-    }
+    surfaceError(response);
     return;
   }
 
@@ -46,6 +49,15 @@ export async function tryAutofill() {
   if (!validateOTPCode(response.code)) return;
 
   fillOTPField(firstEmpty, response.code);
+}
+
+/**
+ * Design §7: accept only http: and https: pages.
+ * @param {string} protocol
+ * @returns {boolean}
+ */
+export function isAllowedScheme(protocol) {
+  return protocol === "http:" || protocol === "https:";
 }
 
 /**
