@@ -1,0 +1,103 @@
+use otp_core::engine::retrieve;
+use otp_core::registry::DomainRegistry;
+use otp_core::types::{OtpRequest, RawMessage, Source};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn registry() -> DomainRegistry {
+    DomainRegistry::load(r#"{"domains":{"example.com":["Example Inc","example.com"]}}"#)
+        .unwrap_or_else(|e| panic!("test registry must load: {e}"))
+}
+
+fn req(max_age_seconds: u64) -> OtpRequest {
+    OtpRequest {
+        action: "get_otp".into(),
+        domain: "example.com".into(),
+        max_age_seconds,
+        wait_seconds: 5,
+        delivery_hint: None,
+    }
+}
+
+fn msg(source: Source, sender: &str, body: &str, age_secs: u64) -> RawMessage {
+    RawMessage {
+        source,
+        sender: sender.into(),
+        received_at: now() - age_secs as i64,
+        body: body.into(),
+    }
+}
+
+// ── unique match → ok ──
+
+#[test]
+fn unique_match_ok() {
+    let outcome = retrieve(
+        &registry(),
+        &req(300),
+        &[msg(Source::Sms, "Example Inc", "Your OTP is 123456", 5)],
+    );
+    assert!(outcome.ok);
+    assert_eq!(outcome.code.as_deref(), Some("123456"));
+    assert_eq!(outcome.source, Some(Source::Sms));
+}
+
+// ── no candidate → no_matching_otp ──
+
+#[test]
+fn no_candidate_returns_no_matching_otp() {
+    let outcome = retrieve(&registry(), &req(300), &[]);
+    assert!(!outcome.ok);
+    assert_eq!(outcome.message, "no_matching_otp");
+    assert!(outcome.code.is_none());
+}
+
+// ── 2+ distinct codes → ambiguous_otp ──
+
+#[test]
+fn two_distinct_codes_returns_ambiguous_otp() {
+    let outcome = retrieve(
+        &registry(),
+        &req(300),
+        &[msg(
+            Source::Sms,
+            "Example Inc",
+            "OTP: 123456 and also 654321",
+            5,
+        )],
+    );
+    assert!(!outcome.ok);
+    assert_eq!(outcome.message, "ambiguous_otp");
+}
+
+// ── only expired → otp_expired ──
+
+#[test]
+fn only_expired_returns_otp_expired() {
+    let outcome = retrieve(
+        &registry(),
+        &req(10),
+        &[msg(Source::Sms, "Example Inc", "Your OTP: 123456", 30)],
+    );
+    assert!(!outcome.ok);
+    assert_eq!(outcome.message, "otp_expired");
+}
+
+// ── sender outside registry → no match ──
+
+#[test]
+fn sender_outside_registry_no_match() {
+    let outcome = retrieve(
+        &registry(),
+        &req(300),
+        &[msg(Source::Sms, "Unknown Bank", "Your OTP is 123456", 5)],
+    );
+    assert!(!outcome.ok);
+    assert_eq!(outcome.message, "no_matching_otp");
+}

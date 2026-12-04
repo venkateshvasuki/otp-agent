@@ -1,9 +1,331 @@
 #![forbid(unsafe_code)]
 
-//! OTP matching engine that merges candidates across sources.
-// Owned by VAS-50 — stubbed here so the workspace compiles.
+//! OTP matching engine — extraction, domain binding, freshness, dedup, fail-closed.
+//! Mirrors TLA+ MergeAndMatch, Classify, FailClosed, UniqueOk.
 
-/// Runs the merge-and-match pipeline over all source candidates.
-pub fn match_otp(_candidates: &[String], _domain: &str) -> Option<String> {
-    None
+use crate::error::OtpError;
+use crate::extract::extract_codes;
+use crate::registry::DomainRegistry;
+use crate::types::{OtpRequest, RawMessage, RetrievalOutcome, Source};
+use std::collections::HashSet;
+
+/// Runs the merge-and-match pipeline over source messages.
+///
+/// Applies all six candidate rules across the merged set:
+/// keyword extraction, domain binding, freshness filtering,
+/// deduplication by distinct code, and fail-closed classification.
+/// Returns exactly one code on success, or a structured error reason.
+pub fn retrieve(
+    registry: &DomainRegistry,
+    req: &OtpRequest,
+    msgs: &[RawMessage],
+) -> RetrievalOutcome {
+    let aliases = match registry.lookup(&req.domain) {
+        Some(a) => a,
+        None => {
+            return RetrievalOutcome {
+                ok: false,
+                code: None,
+                source: None,
+                message: OtpError::DomainNotConfigured.message().to_string(),
+            };
+        }
+    };
+
+    let now = current_epoch();
+    let mut fresh_codes: HashSet<String> = HashSet::new();
+    let mut fresh_source: Option<Source> = None;
+    let mut any_domain_match = false;
+    let mut any_expired = false;
+
+    for msg in msgs {
+        if !DomainRegistry::alias_matches(&msg.sender, aliases) {
+            continue;
+        }
+        any_domain_match = true;
+
+        for extracted in extract_codes(&msg.body) {
+            let age = now.saturating_sub(msg.received_at) as u64;
+            if age <= req.max_age_seconds {
+                if fresh_codes.insert(extracted.code.clone()) {
+                    fresh_source.get_or_insert(msg.source);
+                }
+            } else {
+                any_expired = true;
+            }
+        }
+    }
+
+    if !any_domain_match {
+        return RetrievalOutcome {
+            ok: false,
+            code: None,
+            source: None,
+            message: OtpError::NoMatchingOtp.message().to_string(),
+        };
+    }
+
+    classify(fresh_codes, fresh_source, any_expired)
+}
+
+fn classify(
+    fresh: impl IntoIterator<Item = String>,
+    source: Option<Source>,
+    any_expired: bool,
+) -> RetrievalOutcome {
+    let codes: Vec<String> = fresh.into_iter().collect();
+    let count = codes.len();
+
+    if count == 0 {
+        let msg = if any_expired {
+            OtpError::OtpExpired.message()
+        } else {
+            OtpError::NoMatchingOtp.message()
+        };
+        return RetrievalOutcome {
+            ok: false,
+            code: None,
+            source: None,
+            message: msg.to_string(),
+        };
+    }
+
+    if count == 1 {
+        return RetrievalOutcome {
+            ok: true,
+            code: Some(codes.into_iter().next().unwrap_or_default()),
+            source,
+            message: "One matching recent code found".to_string(),
+        };
+    }
+
+    RetrievalOutcome {
+        ok: false,
+        code: None,
+        source: None,
+        message: OtpError::AmbiguousOtp.message().to_string(),
+    }
+}
+
+/// Returns the current Unix epoch second.
+fn current_epoch() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::DomainRegistry;
+    use crate::types::{OtpRequest, RawMessage, Source};
+
+    fn test_registry() -> DomainRegistry {
+        DomainRegistry::load(r#"{"domains":{"example.com":["Example Inc","example.com"]}}"#)
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn test_request(max_age: u64) -> OtpRequest {
+        OtpRequest {
+            action: "get_otp".into(),
+            domain: "example.com".into(),
+            max_age_seconds: max_age,
+            wait_seconds: 5,
+            delivery_hint: None,
+        }
+    }
+
+    fn now() -> i64 {
+        current_epoch()
+    }
+
+    fn msg(source: Source, sender: &str, body: &str, age_secs: u64) -> RawMessage {
+        RawMessage {
+            source,
+            sender: sender.into(),
+            received_at: now() - age_secs as i64,
+            body: body.into(),
+        }
+    }
+
+    // ── unique match → ok ──
+
+    #[test]
+    fn unique_match_returns_ok() {
+        let reg = test_registry();
+        let req = test_request(300);
+        let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP is 123456", 5)];
+        let outcome = retrieve(&reg, &req, &msgs);
+        assert!(outcome.ok);
+        assert_eq!(outcome.code.as_deref(), Some("123456"));
+        assert_eq!(outcome.source, Some(Source::Sms));
+        assert_eq!(outcome.message, "One matching recent code found");
+    }
+
+    #[test]
+    fn unique_match_from_email_sender() {
+        let reg = test_registry();
+        let req = test_request(300);
+        let msgs = vec![msg(
+            Source::Mail,
+            "no-reply@example.com",
+            "Verification code: 888888",
+            10,
+        )];
+        let outcome = retrieve(&reg, &req, &msgs);
+        assert!(outcome.ok);
+        assert_eq!(outcome.code.as_deref(), Some("888888"));
+        assert_eq!(outcome.source, Some(Source::Mail));
+    }
+
+    // ── no candidate → no_matching_otp ──
+
+    #[test]
+    fn no_messages_returns_no_matching_otp() {
+        let reg = test_registry();
+        let req = test_request(300);
+        let outcome = retrieve(&reg, &req, &[]);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "no_matching_otp");
+        assert!(outcome.code.is_none());
+    }
+
+    #[test]
+    fn sender_outside_registry_returns_no_matching_otp() {
+        let reg = test_registry();
+        let req = test_request(300);
+        let msgs = vec![msg(Source::Sms, "Unknown Bank", "Your OTP is 123456", 5)];
+        let outcome = retrieve(&reg, &req, &msgs);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "no_matching_otp");
+    }
+
+    #[test]
+    fn message_without_otp_keyword_returns_no_matching_otp() {
+        let reg = test_registry();
+        let req = test_request(300);
+        let msgs = vec![msg(
+            Source::Sms,
+            "Example Inc",
+            "Hello, here is 123456 for you",
+            5,
+        )];
+        let outcome = retrieve(&reg, &req, &msgs);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "no_matching_otp");
+    }
+
+    // ── 2+ distinct codes → ambiguous_otp ──
+
+    #[test]
+    fn two_distinct_codes_returns_ambiguous() {
+        let reg = test_registry();
+        let req = test_request(300);
+        let msgs = vec![msg(
+            Source::Sms,
+            "Example Inc",
+            "OTP: 123456 and also 654321",
+            5,
+        )];
+        let outcome = retrieve(&reg, &req, &msgs);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "ambiguous_otp");
+    }
+
+    #[test]
+    fn two_messages_different_codes_returns_ambiguous() {
+        let reg = test_registry();
+        let req = test_request(300);
+        let msgs = vec![
+            msg(Source::Sms, "Example Inc", "OTP: 111111", 5),
+            msg(
+                Source::Mail,
+                "no-reply@example.com",
+                "Verification code: 222222",
+                5,
+            ),
+        ];
+        let outcome = retrieve(&reg, &req, &msgs);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "ambiguous_otp");
+    }
+
+    // ── only expired → otp_expired ──
+
+    #[test]
+    fn only_expired_returns_otp_expired() {
+        let reg = test_registry();
+        // max_age = 10; message is 30 seconds old
+        let req = test_request(10);
+        let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP: 123456", 30)];
+        let outcome = retrieve(&reg, &req, &msgs);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "otp_expired");
+    }
+
+    // ── domain not configured ──
+
+    #[test]
+    fn domain_not_in_registry_returns_domain_not_configured() {
+        let reg = test_registry();
+        let req = OtpRequest {
+            action: "get_otp".into(),
+            domain: "unknown.com".into(),
+            max_age_seconds: 300,
+            wait_seconds: 5,
+            delivery_hint: None,
+        };
+        let msgs = vec![msg(Source::Sms, "Someone", "OTP: 123456", 5)];
+        let outcome = retrieve(&reg, &req, &msgs);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "domain_not_configured");
+    }
+
+    // ── deduplication: same code from multiple messages → one result ──
+
+    #[test]
+    fn duplicate_code_from_multiple_messages_returns_one() {
+        let reg = test_registry();
+        let req = test_request(300);
+        let msgs = vec![
+            msg(Source::Sms, "Example Inc", "OTP: 123456", 2),
+            msg(Source::Mail, "no-reply@example.com", "OTP: 123456", 4),
+        ];
+        let outcome = retrieve(&reg, &req, &msgs);
+        assert!(outcome.ok);
+        assert_eq!(outcome.code.as_deref(), Some("123456"));
+    }
+
+    // ── freshness: mixed fresh and expired, fresh wins ──
+
+    #[test]
+    fn fresh_beats_expired_when_both_present() {
+        let reg = test_registry();
+        let req = test_request(10);
+        let msgs = vec![
+            msg(Source::Sms, "Example Inc", "OTP: 999999", 60),
+            msg(Source::Mail, "no-reply@example.com", "OTP: 444444", 5),
+        ];
+        let outcome = retrieve(&reg, &req, &msgs);
+        assert!(outcome.ok);
+        assert_eq!(outcome.code.as_deref(), Some("444444"));
+    }
+
+    // ── subdomain alias match ──
+
+    #[test]
+    fn subdomain_sender_matches_alias() {
+        let reg = test_registry();
+        let req = test_request(300);
+        let msgs = vec![msg(
+            Source::Mail,
+            "noreply@mail.example.com",
+            "Security code: 777777",
+            3,
+        )];
+        let outcome = retrieve(&reg, &req, &msgs);
+        assert!(outcome.ok);
+        assert_eq!(outcome.code.as_deref(), Some("777777"));
+    }
 }
