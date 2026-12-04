@@ -3,7 +3,7 @@ import { requestOTP } from "./messaging.js";
 import { fillOTPField } from "./fill.js";
 import { observeOTPFields } from "./observer.js";
 
-/** One in-flight request tracked per tab. */
+/** One in-flight request per tab: the href at request start, or null. */
 let pending = null;
 
 /**
@@ -17,26 +17,21 @@ export async function tryAutofill() {
   const firstEmpty = inputs.find((el) => el.value === "");
   if (!firstEmpty) return;
 
-  const domain = window.location.hostname;
-
-  // Cooldown: one in-flight request at a time.
-  // If a request is already in flight and we are called from the
-  // observer (another DOM mutation), skip.  If called from the
-  // initial load we also skip because tryAutofill() already ran.
+  // Cooldown: one request in-flight at a time.
   if (pending) return;
 
-  pending = domain;
+  pending = window.location.href;
+  const requestHref = pending;
 
-  const response = await requestOTP(domain);
-
-  // Navigation cancellation: hostname changed while request was in
-  // flight.  Drop the stale response.
-  if (pending !== window.location.hostname) {
+  let response;
+  try {
+    response = await requestOTP(window.location.hostname);
+  } finally {
     pending = null;
-    return;
   }
 
-  pending = null;
+  // Navigation cancellation: href changed while in-flight.
+  if (requestHref !== window.location.href) return;
 
   if (!response || !response.ok) {
     if (response && response.message) {
@@ -63,4 +58,4 @@ export function validateOTPCode(code) {
 }
 
 tryAutofill();
-observeOTPFields(() => tryAutofill({ fromObserver: true }));
+observeOTPFields(() => tryAutofill());
