@@ -1,146 +1,126 @@
 #![forbid(unsafe_code)]
 
 //! Typedstream-attributedBody decoder for Messages content.
-//! Walks the typedstream, extracts the first NSString or NSMutableString payload.
+//!
+//! Scans the attributedBody blob for a streamtyped header, then locates
+//! the first NSString or NSMutableString and extracts its payload. The
+//! parser follows the format described by published typedstream analyses:
+//! `04 <len> "streamtyped" 81 <version>` header, followed by tag-encoded
+//! class definitions and object instances delimited by `2B` ('+') markers.
 
 /// Attempts to decode an attributedBody typedstream blob into plain text.
 ///
 /// Returns `None` when the blob is malformed, truncated, contains invalid
 /// UTF-8, or lacks an NSString/NSMutableString object.
 pub fn decode_attributed_body(data: &[u8]) -> Option<String> {
-    let mut p = Parser::new(data);
-    p.decode()
+    let pos = skip_streamtyped_header(data)?;
+    find_and_extract_nsstring(data, pos)
 }
 
-struct Parser<'a> {
-    data: &'a [u8],
-    pos: usize,
-    /// Class names in definition order. Index matches typedstream class ref.
-    class_names: Vec<&'a str>,
+/// Validates the streamtyped header and returns the byte offset of the
+/// first byte after it, or `None` if the header is missing or truncated.
+fn skip_streamtyped_header(data: &[u8]) -> Option<usize> {
+    if data.len() < 4 {
+        return None;
+    }
+    if data[0] != 0x04 {
+        return None;
+    }
+    // Byte 1 is the length of the ASCII literal "streamtyped" (normally 0x0B).
+    let lit_len = data[1] as usize;
+    let lit_start = 2usize;
+    let lit_end = lit_start.checked_add(lit_len)?;
+    let lit_bytes = data.get(lit_start..lit_end)?;
+    if lit_bytes != b"streamtyped" {
+        return None;
+    }
+    lit_end.checked_add(1) // skip past the 0x81 version byte
 }
 
-impl<'a> Parser<'a> {
-    fn new(data: &'a [u8]) -> Self {
-        Self {
-            data,
-            pos: 0,
-            class_names: Vec::new(),
+/// Scans forward from `start` for the class name, then advances past the
+/// class-version byte and looks for the `2B` instance marker to extract a
+/// varint-prefixed UTF-8 string.
+fn find_and_extract_nsstring(data: &[u8], start: usize) -> Option<String> {
+    let names: &[&[u8]] = &[b"NSString", b"NSMutableString"];
+    for needle in names {
+        if let Some(s) = extract_from_class(data, start, needle) {
+            return Some(s);
         }
     }
+    None
+}
 
-    fn decode(&mut self) -> Option<String> {
-        // Header: 04 (magic), stream-type (81 typed / 82 untyped), version LE
-        if self.data.len() < 4 {
-            return None;
-        }
-        if self.data[0] != 0x04 {
-            return None;
-        }
-        if self.data[1] != 0x81 && self.data[1] != 0x82 {
-            return None;
-        }
-        self.pos = 4;
+/// Locates a class-name match, jumps to its `2B` instance marker, and
+/// reads the string payload.
+fn extract_from_class(data: &[u8], start: usize, class_name: &[u8]) -> Option<String> {
+    let name_pos = find_subsequence(data, start, class_name)?;
 
-        while self.pos < self.data.len() {
-            let token = self.data[self.pos];
-            match token {
-                0x01 => self.parse_class_def()?,
-                0x81 => {
-                    if let Some(s) = self.parse_object_ref()? {
-                        return Some(s);
-                    }
-                }
-                _ => {
-                    // Unknown token — skip defensively so we don't panic on
-                    // unexpected stream content.
-                    self.pos += 1;
-                }
-            }
-        }
-        None
+    let scan_from = name_pos + class_name.len();
+    let marker = find_subsequence(data, scan_from, &[0x2B])?;
+    let payload_start = marker + 1;
+
+    read_varint_string(data, payload_start)
+}
+
+/// Linear scan for a byte subsequence.
+fn find_subsequence(data: &[u8], start: usize, pat: &[u8]) -> Option<usize> {
+    if pat.is_empty() || data.len() < pat.len() {
+        return None;
     }
-
-    /// Parse a class definition: 01, name-len, name-bytes, 2-byte version.
-    fn parse_class_def(&mut self) -> Option<()> {
-        self.pos += 1; // skip 0x01
-        let name_len = *self.data.get(self.pos)? as usize;
-        self.pos += 1;
-        let end = self.pos.checked_add(name_len)?;
-        let name_bytes = self.data.get(self.pos..end)?;
-        self.pos = end;
-        let name = std::str::from_utf8(name_bytes).ok()?;
-        // Skip the 2-byte class version.
-        self.pos = self.pos.checked_add(2)?;
-        self.class_names.push(name);
-        Some(())
-    }
-
-    /// Parse an object reference: 81, class-idx-byte, then payload.
-    ///
-    /// Returns `Some(Some(s))` when the object is an NSString/NSMutableString
-    /// whose content was decoded. Returns `Some(None)` for other class types
-    /// — their payload is depth-first typedstream tokens that the outer
-    /// loop continues parsing naturally.
-    fn parse_object_ref(&mut self) -> Option<Option<String>> {
-        self.pos += 1; // skip 0x81
-        let class_idx = *self.data.get(self.pos)? as usize;
-        self.pos += 1;
-        let class_name = self.class_names.get(class_idx).copied()?;
-
-        match class_name {
-            "NSString" | "NSMutableString" => {
-                let s = self.read_string()?;
-                Some(Some(s))
-            }
-            _ => {
-                // Container / non-string: depth-first encoding means the
-                // next stream position is the beginning of the nested
-                // tokens that the outer loop will process.
-                Some(None)
-            }
+    let end = data.len() - pat.len();
+    let mut i = start;
+    while i <= end {
+        if data[i..].starts_with(pat) {
+            return Some(i);
         }
+        i += 1;
     }
+    None
+}
 
-    /// Read a length-prefixed UTF-8 string from the current position.
-    fn read_string(&mut self) -> Option<String> {
-        let len = self.read_varint_length()?;
-        let end = self.pos.checked_add(len)?;
-        let bytes = self.data.get(self.pos..end)?;
-        self.pos = end;
-        String::from_utf8(bytes.to_vec()).ok()
-    }
+/// Read a typedstream varint-encoded length followed by that many UTF-8 bytes.
+///
+/// Length encoding (Apple's typedstream convention):
+///
+/// - `00..7F`: literal (the byte itself is the length).
+/// - `81`: uint16 LE (2 bytes follow).
+/// - `82`: uint32 LE (4 bytes follow).
+fn read_varint_string(data: &[u8], pos: usize) -> Option<String> {
+    let first = *data.get(pos)?;
+    let (len, after_len) = if first <= 0x7F {
+        (first as usize, pos + 1)
+    } else if first == 0x81 {
+        let lo = *data.get(pos + 1)? as usize;
+        let hi = *data.get(pos + 2)? as usize;
+        (lo | (hi << 8), pos + 3)
+    } else if first == 0x82 {
+        let b0 = *data.get(pos + 1)? as usize;
+        let b1 = *data.get(pos + 2)? as usize;
+        let b2 = *data.get(pos + 3)? as usize;
+        let b3 = *data.get(pos + 4)? as usize;
+        (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24), pos + 5)
+    } else {
+        return None;
+    };
 
-    /// Decode a typedstream variable-length integer used as string length.
-    ///
-    /// - byte < 0x80: 8-bit length.
-    /// - byte == 0x80: 16-bit length (2 little-endian bytes follow).
-    /// - byte == 0x81: 32-bit length (4 little-endian bytes follow).
-    fn read_varint_length(&mut self) -> Option<usize> {
-        let first = *self.data.get(self.pos)?;
-        self.pos += 1;
-        if first < 0x80 {
-            Some(first as usize)
-        } else if first == 0x80 {
-            let lo = *self.data.get(self.pos)? as usize;
-            let hi = *self.data.get(self.pos.checked_add(1)?)? as usize;
-            self.pos += 2;
-            Some(lo | (hi << 8))
-        } else if first == 0x81 {
-            let b0 = *self.data.get(self.pos)? as usize;
-            let b1 = *self.data.get(self.pos.checked_add(1)?)? as usize;
-            let b2 = *self.data.get(self.pos.checked_add(2)?)? as usize;
-            let b3 = *self.data.get(self.pos.checked_add(3)?)? as usize;
-            self.pos += 4;
-            Some(b0 | (b1 << 8) | (b2 << 16) | (b3 << 24))
-        } else {
-            None
-        }
-    }
+    let bytes = data.get(after_len..after_len.checked_add(len)?)?;
+    std::str::from_utf8(bytes).ok().map(str::to_owned)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Minimal valid streamtyped header + class preamble for inline tests.
+    fn blob_with_payload(suffix: &[u8]) -> Vec<u8> {
+        let mut h = vec![0x04, 0x0B];
+        h.extend_from_slice(b"streamtyped");
+        h.extend_from_slice(&[0x81, 0xE8, 0x03]); // version 1000 LE
+        h.extend_from_slice(suffix);
+        h
+    }
+
+    // ── header ──
 
     #[test]
     fn empty_blob_is_none() {
@@ -148,26 +128,65 @@ mod tests {
     }
 
     #[test]
-    fn too_short_header_is_none() {
-        assert_eq!(decode_attributed_body(&[0x04, 0x81]), None);
+    fn missing_header_returns_none() {
+        assert_eq!(decode_attributed_body(b"no header here"), None);
     }
 
     #[test]
-    fn bad_magic_is_none() {
-        assert_eq!(decode_attributed_body(&[0xFF, 0x81, 0x00, 0x04]), None);
-    }
-
-    #[test]
-    fn irrelevant_stream_type_is_ok() {
-        // 0x82 (untyped) is accepted alongside 0x81 (typed).
-        let blob = &[
-            0x04, 0x82, 0x00, 0x04, // header
-            0x01, 0x08, // class def, len 8
-            b'N', b'S', b'S', b't', b'r', b'i', b'n', b'g', 0x00, 0x02, // class version 2
-            0x81, 0x00, // object ref, class 0
-            0x04, // 8-bit length = 4
-            b't', b'e', b's', b't',
+    fn wrong_magic_returns_none() {
+        let blob = [
+            0x05, 0x0B, b's', b't', b'r', b'e', b'a', b'm', b't', b'y', b'p', b'e', b'd',
         ];
-        assert_eq!(decode_attributed_body(blob).as_deref(), Some("test"));
+        assert_eq!(decode_attributed_body(&blob), None);
+    }
+
+    #[test]
+    fn streamtyped_header_wrong_literal_returns_none() {
+        let blob = [
+            0x04, 0x0B, b'N', b'O', b'T', b'S', b'T', b'R', b'E', b'A', b'M', b'T', b'Y',
+        ];
+        assert_eq!(decode_attributed_body(&blob), None);
+    }
+
+    // ── varint ──
+
+    #[test]
+    fn varint_literal_small() {
+        let blob = blob_with_payload(b"NSString\x01\x2B\x04test");
+        assert_eq!(decode_attributed_body(&blob).as_deref(), Some("test"));
+    }
+
+    #[test]
+    fn varint_81_uint16() {
+        let text = "ab".repeat(100); // 200 chars, needs uint16
+        let mut blob = blob_with_payload(b"NSString\x01\x2B\x81");
+        blob.push((text.len() & 0xFF) as u8);
+        blob.push(((text.len() >> 8) & 0xFF) as u8);
+        blob.extend_from_slice(text.as_bytes());
+        assert_eq!(
+            decode_attributed_body(&blob).as_deref(),
+            Some(text.as_str())
+        );
+    }
+
+    #[test]
+    fn varint_82_uint32() {
+        let blob = blob_with_payload(b"NSString\x01\x2B\x82\x10\x00\x00\x00hwllo-world-1234");
+        assert_eq!(
+            decode_attributed_body(&blob).as_deref(),
+            Some("hwllo-world-1234")
+        );
+    }
+
+    #[test]
+    fn bad_utf8_returns_none() {
+        let blob = blob_with_payload(b"NSString\x01\x2B\x02\xFF\xFE");
+        assert_eq!(decode_attributed_body(&blob), None);
+    }
+
+    #[test]
+    fn ns_mutable_string_extracted() {
+        let blob = blob_with_payload(b"NSMutableString\x01\x2B\x05hello");
+        assert_eq!(decode_attributed_body(&blob).as_deref(), Some("hello"));
     }
 }
