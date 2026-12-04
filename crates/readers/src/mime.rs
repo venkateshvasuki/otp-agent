@@ -26,10 +26,11 @@ pub fn decode_body(raw: &[u8]) -> Option<String> {
 
     if let Some(ref ct) = ct_lower {
         if ct.starts_with("text/") {
-            let encoding = get_header(&headers, "content-transfer-encoding");
-            let charset = content_type.as_ref().and_then(|c| extract_param(c, "charset"));
-            let decoded = decode_transfer(body, &encoding);
-            let text = bytes_to_string(&decoded, &charset);
+            let text = decode_text_part(
+                &headers,
+                body,
+                content_type.as_deref().unwrap_or("text/plain"),
+            );
 
             let trimmed = text.trim().to_string();
             if trimmed.is_empty() {
@@ -157,6 +158,14 @@ fn split_multipart_parts(body: &[u8], boundary: &str) -> Vec<MimePart> {
     parts
 }
 
+/// Decode a single text part: transfer encoding then charset.
+fn decode_text_part(headers: &[u8], body: &[u8], content_type: &str) -> String {
+    let encoding = get_header(headers, "content-transfer-encoding");
+    let charset = extract_param(content_type, "charset");
+    let decoded = decode_transfer(body, &encoding);
+    bytes_to_string(&decoded, &charset)
+}
+
 /// Prefer text/plain, fall back to text/html stripped.
 fn find_best_text(parts: &[MimePart]) -> Option<String> {
     let mut html_text: Option<String> = None;
@@ -167,10 +176,7 @@ fn find_best_text(parts: &[MimePart]) -> Option<String> {
 
         if let Some(ref ct) = ct_lower {
             if ct.starts_with("text/") {
-                let encoding = get_header(&part.headers, "content-transfer-encoding");
-                let charset = extract_param(ct, "charset");
-                let decoded = decode_transfer(&part.body, &encoding);
-                let text = bytes_to_string(&decoded, &charset);
+                let text = decode_text_part(&part.headers, &part.body, ct);
 
                 if ct.starts_with("text/plain") {
                     return Some(text);
@@ -558,5 +564,23 @@ mod tests {
         );
         let result = decode_body(raw.as_bytes());
         assert_eq!(result.as_deref(), Some("plain"));
+    }
+
+    #[test]
+    fn multipart_empty_plain_falls_back_to_html() {
+        let raw = concat!(
+            "Content-Type: multipart/alternative; boundary=\"boundary\"\r\n",
+            "\r\n",
+            "--boundary\r\n",
+            "Content-Type: text/plain; charset=utf-8\r\n",
+            "\r\n",
+            "--boundary\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<html><body>HTML body</body></html>\r\n",
+            "--boundary--\r\n",
+        );
+        let result = decode_body(raw.as_bytes());
+        assert_eq!(result.as_deref(), Some("HTML body"));
     }
 }
