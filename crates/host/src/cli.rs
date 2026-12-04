@@ -24,6 +24,7 @@ pub struct Cli {
     pub command: Command,
 }
 
+/// CLI subcommands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Retrieve an OTP for the given domain and print the result as JSON.
@@ -75,12 +76,14 @@ pub fn execute_get(args: &GetArgs) -> RetrievalOutcome {
     let registry = match std::fs::read_to_string(&args.registry) {
         Ok(json) => match DomainRegistry::load(&json) {
             Ok(r) => r,
-            Err(e) => {
+            Err(_) => {
                 return RetrievalOutcome {
                     ok: false,
                     code: None,
                     source: None,
-                    message: e.to_string(),
+                    message: otp_core::error::OtpError::InvalidRequest
+                        .message()
+                        .to_string(),
                 };
             }
         },
@@ -121,15 +124,10 @@ pub fn execute_get(args: &GetArgs) -> RetrievalOutcome {
 
 /// Expand a leading `~` to the user's home directory.
 fn expand_path(path: &str) -> String {
-    if path.starts_with('~') {
-        if let Some(home) = dirs_next() {
-            return path.replacen('~', &home, 1);
+    if let Some(rest) = path.strip_prefix('~') {
+        if let Ok(home) = std::env::var("HOME") {
+            return home + rest;
         }
     }
     path.to_string()
-}
-
-/// Returns the user's home directory, if available.
-fn dirs_next() -> Option<String> {
-    std::env::var("HOME").ok()
 }

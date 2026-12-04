@@ -3,12 +3,12 @@
 use clap::Parser;
 
 fn main() {
-    let cli = otp_host::cli::Cli::parse();
-
     if std::env::args().any(|a| a == "--native") {
         otp_host::native::run_native_loop();
         return;
     }
+
+    let cli = otp_host::cli::Cli::parse();
 
     match cli.command {
         otp_host::cli::Command::Get(args) => {

@@ -15,6 +15,6 @@ path = "src/main.rs"
 [dependencies]
 otp-core = { path = "../core" }
 otp-readers = { path = "../readers" }
-clap = { version = "4", features = ["derive"] }
+clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
