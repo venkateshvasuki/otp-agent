@@ -16,7 +16,7 @@ pub fn decode_body(raw: &[u8]) -> Option<String> {
     if let Some(ref ct) = ct_lower {
         if ct.starts_with("multipart/") {
             if let Some(ref orig_ct) = content_type {
-                if let Some(boundary) = extract_boundary(orig_ct) {
+                if let Some(boundary) = extract_param(orig_ct, "boundary") {
                     let parts = split_multipart_parts(body, &boundary);
                     return find_best_text(&parts);
                 }
@@ -27,7 +27,7 @@ pub fn decode_body(raw: &[u8]) -> Option<String> {
     if let Some(ref ct) = ct_lower {
         if ct.starts_with("text/") {
             let encoding = get_header(&headers, "content-transfer-encoding");
-            let charset = content_type.as_ref().and_then(|c| extract_charset(c));
+            let charset = content_type.as_ref().and_then(|c| extract_param(c, "charset"));
             let decoded = decode_transfer(body, &encoding);
             let text = bytes_to_string(&decoded, &charset);
 
@@ -71,11 +71,11 @@ fn split_headers_body(raw: &[u8]) -> Option<(Vec<u8>, &[u8])> {
 
 /// Case-insensitive header lookup.
 fn get_header(headers: &[u8], name: &str) -> Option<String> {
-    let text = String::from_utf8_lossy(headers);
+    let text = String::from_utf8_lossy(headers).to_lowercase();
     let needle = name.to_lowercase();
     for line in text.lines() {
         if let Some((k, v)) = line.split_once(':') {
-            if k.trim().to_lowercase() == needle {
+            if k.trim() == needle {
                 return Some(v.trim().to_string());
             }
         }
@@ -83,23 +83,16 @@ fn get_header(headers: &[u8], name: &str) -> Option<String> {
     None
 }
 
-/// Pull the `boundary` parameter from a Content-Type value.
-fn extract_boundary(content_type: &str) -> Option<String> {
+/// Pull a parameter value from a Content-Type field,
+/// case‑insensitive name, tolerant of spaces around `=`.
+fn extract_param(content_type: &str, name: &str) -> Option<String> {
+    let name_lower = name.to_lowercase();
     for param in content_type.split(';').skip(1) {
         let param = param.trim();
-        if let Some(val) = param.strip_prefix("boundary=") {
-            return Some(val.trim_matches('"').to_string());
-        }
-    }
-    None
-}
-
-/// Pull the `charset` parameter from a Content-Type value.
-fn extract_charset(content_type: &str) -> Option<String> {
-    for param in content_type.split(';').skip(1) {
-        let param = param.trim();
-        if let Some(val) = param.strip_prefix("charset=") {
-            return Some(val.trim_matches('"').to_string());
+        if let Some((k, v)) = param.split_once('=') {
+            if k.trim().eq_ignore_ascii_case(&name_lower) {
+                return Some(v.trim().trim_matches('"').to_string());
+            }
         }
     }
     None
@@ -175,7 +168,7 @@ fn find_best_text(parts: &[MimePart]) -> Option<String> {
         if let Some(ref ct) = ct_lower {
             if ct.starts_with("text/") {
                 let encoding = get_header(&part.headers, "content-transfer-encoding");
-                let charset = extract_charset(ct);
+                let charset = extract_param(ct, "charset");
                 let decoded = decode_transfer(&part.body, &encoding);
                 let text = bytes_to_string(&decoded, &charset);
 
@@ -206,8 +199,6 @@ fn decode_transfer(body: &[u8], encoding: &Option<String>) -> Vec<u8> {
 
 fn bytes_to_string(bytes: &[u8], charset: &Option<String>) -> String {
     match charset.as_deref() {
-        Some(cs) if cs.eq_ignore_ascii_case("utf-8") => String::from_utf8(bytes.to_vec())
-            .unwrap_or_else(|e| String::from_utf8_lossy(&e.into_bytes()).into_owned()),
         Some(cs) if cs.eq_ignore_ascii_case("iso-8859-1") || cs.eq_ignore_ascii_case("latin1") => {
             bytes.iter().map(|&b| b as char).collect()
         }
