@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use otp_core::types::RetrievalOutcome;
 use otp_host::cli::{execute_get, GetArgs};
 use serde_json::Value;
 
@@ -86,17 +85,36 @@ fn get_unsupported_source_returns_invalid_request() {
 }
 
 #[test]
-fn debug_output_masks_code() {
-    let outcome = RetrievalOutcome {
-        ok: true,
-        code: Some("123456".to_string()),
-        source: Some(otp_core::types::Source::Imessage),
-        message: "One matching recent code found".to_string(),
-    };
+fn get_missing_registry_returns_invalid_request() {
+    let mut args = get_args("accounts.example.com");
+    args.registry = "/nonexistent/path/registry.json".to_string();
+    let outcome = execute_get(&args);
+
+    assert!(!outcome.ok);
+    assert_eq!(outcome.message, "invalid_request");
+}
+
+#[test]
+fn get_malformed_registry_returns_invalid_request() {
+    let mut args = get_args("accounts.example.com");
+    // Point to something that exists but is not valid JSON — the chat.db fixture file.
+    args.registry = messages_db_path();
+    let outcome = execute_get(&args);
+
+    assert!(!outcome.ok);
+    assert_eq!(outcome.message, "invalid_request");
+}
+
+#[test]
+fn debug_flag_masks_code() {
+    let mut args = get_args("accounts.example.com");
+    args.debug = true;
+    let outcome = execute_get(&args);
+    assert!(outcome.ok);
 
     let dbg = format!("{outcome:?}");
-    assert!(!dbg.contains("123456"), "Debug leaked OTP: {dbg}");
-    assert!(dbg.contains("***"), "Debug should mask code: {dbg}");
+    assert!(!dbg.contains(outcome.code.as_deref().unwrap_or_default()));
+    assert!(dbg.contains("***"));
 }
 
 #[test]

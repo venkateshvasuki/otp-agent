@@ -6,15 +6,17 @@
 
 use clap::{Args, Parser, Subcommand};
 use otp_core::engine;
+use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
 use otp_core::types::{OtpRequest, RetrievalOutcome};
 use otp_readers::messages;
+use std::io;
 
 /// Default path to the Messages chat.db.
 const DEFAULT_DB_PATH: &str = "~/Library/Messages/chat.db";
 
 /// Default path to the domain registry JSON file.
-const DEFAULT_REGISTRY_PATH: &str = "domains.json";
+const DEFAULT_REGISTRY_PATH: &str = "~/.config/otp-agent/domains.json";
 
 /// CLI entry point for `otp-host`.
 #[derive(Debug, Parser)]
@@ -31,6 +33,7 @@ pub enum Command {
     Get(GetArgs),
 }
 
+/// Arguments for the `get` subcommand.
 #[derive(Debug, Args)]
 pub struct GetArgs {
     /// Hostname to match against the domain registry.
@@ -58,57 +61,33 @@ pub struct GetArgs {
     pub debug: bool,
 }
 
+/// Build a failure outcome for a given error variant.
+fn failure(err: OtpError) -> RetrievalOutcome {
+    RetrievalOutcome {
+        ok: false,
+        code: None,
+        source: None,
+        message: err.message().to_string(),
+    }
+}
+
 /// Execute the `get` command: load registry, query source, run engine, return outcome.
 pub fn execute_get(args: &GetArgs) -> RetrievalOutcome {
     if args.source != "messages" {
-        return RetrievalOutcome {
-            ok: false,
-            code: None,
-            source: None,
-            message: otp_core::error::OtpError::InvalidRequest
-                .message()
-                .to_string(),
-        };
+        return failure(OtpError::InvalidRequest);
     }
 
     let db_path = expand_path(&args.db_path);
+    let registry_path = expand_path(&args.registry);
 
-    let registry = match std::fs::read_to_string(&args.registry) {
-        Ok(json) => match DomainRegistry::load(&json) {
-            Ok(r) => r,
-            Err(_) => {
-                return RetrievalOutcome {
-                    ok: false,
-                    code: None,
-                    source: None,
-                    message: otp_core::error::OtpError::InvalidRequest
-                        .message()
-                        .to_string(),
-                };
-            }
-        },
-        Err(_) => {
-            return RetrievalOutcome {
-                ok: false,
-                code: None,
-                source: None,
-                message: otp_core::error::OtpError::AccessDenied
-                    .message()
-                    .to_string(),
-            };
-        }
+    let registry = match load_registry_file(&registry_path) {
+        Ok(r) => r,
+        Err(e) => return failure(e),
     };
 
     let msgs = match messages::query_messages(&db_path, args.max_age_seconds) {
         Ok(v) => v,
-        Err(e) => {
-            return RetrievalOutcome {
-                ok: false,
-                code: None,
-                source: None,
-                message: e.message().to_string(),
-            };
-        }
+        Err(e) => return failure(e),
     };
 
     let req = OtpRequest {
@@ -122,11 +101,28 @@ pub fn execute_get(args: &GetArgs) -> RetrievalOutcome {
     engine::retrieve(&registry, &req, &msgs)
 }
 
-/// Expand a leading `~` to the user's home directory.
+/// Read and parse the registry file, mapping IO errors to catalog strings.
+fn load_registry_file(path: &str) -> Result<DomainRegistry, OtpError> {
+    let json = std::fs::read_to_string(path).map_err(|e| match e.kind() {
+        io::ErrorKind::PermissionDenied => OtpError::AccessDenied,
+        _ => OtpError::InvalidRequest,
+    })?;
+
+    DomainRegistry::load(&json).map_err(|_| OtpError::InvalidRequest)
+}
+
+/// Expand a leading `~/` to the user's home directory.
 fn expand_path(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix('~') {
+    if let Some(rest) = path.strip_prefix("~/") {
         if let Ok(home) = std::env::var("HOME") {
-            return home + rest;
+            return home + "/" + rest;
+        }
+    }
+    if path.starts_with('~') {
+        if let Ok(home) = std::env::var("HOME") {
+            if let Some(rest) = path.strip_prefix('~') {
+                return home + rest;
+            }
         }
     }
     path.to_string()

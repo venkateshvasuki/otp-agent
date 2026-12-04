@@ -14,18 +14,25 @@ fn main() {
         otp_host::cli::Command::Get(args) => {
             if args.debug {
                 eprintln!(
-                    "debug: domain={} source={} max_age={}",
-                    args.domain, args.source, args.max_age_seconds
+                    "debug: domain={} source={} max_age={} db_path={} registry={}",
+                    args.domain, args.source, args.max_age_seconds, args.db_path, args.registry
                 );
             }
             let outcome = otp_host::cli::execute_get(&args);
             if args.debug {
-                eprintln!("debug: outcome={:?}", outcome);
+                eprintln!("debug: outcome={outcome:?}");
             }
-            let json = serde_json::to_string(&outcome).unwrap_or_default();
-            println!("{json}");
-            if !outcome.ok {
-                std::process::exit(1);
+            match serde_json::to_string(&outcome) {
+                Ok(json) => {
+                    println!("{json}");
+                    if !outcome.ok {
+                        std::process::exit(1);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("serialization error: {e}");
+                    std::process::exit(2);
+                }
             }
         }
     }
