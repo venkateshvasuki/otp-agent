@@ -6,10 +6,13 @@
 /// Extracts the domain from a `From:` header value.
 ///
 /// Handles plain `user@example.com` and display-name
-/// `John Doe <user@example.com>` formats. Domain is lowercased.
-/// Returns `None` when no `@` is present or the domain is empty.
+/// `John Doe <user@example.com>` formats. Strips a trailing
+/// RFC 5322 comment `(text)` before extraction. Domain is
+/// lowercased. Returns `None` when no `@` is present or the
+/// domain is empty.
 pub fn extract_sender_domain(from: &str) -> Option<String> {
     let addr = extract_addr(from);
+    let addr = strip_trailing_comment(&addr);
     let (_, domain) = addr.rsplit_once('@')?;
     if domain.is_empty() {
         return None;
@@ -20,7 +23,9 @@ pub fn extract_sender_domain(from: &str) -> Option<String> {
 /// Extracts the email address from a `From:` header value.
 ///
 /// Returns the addr-spec inside `<>` when present, otherwise the
-/// trimmed value.
+/// trimmed value. The address is returned in original case; the
+/// caller must pass it through `normalize::sender_id` to obtain a
+/// canonical sender identity.
 pub fn extract_sender_address(from: &str) -> String {
     extract_addr(from)
 }
@@ -35,12 +40,25 @@ fn extract_addr(from: &str) -> String {
     from.trim().to_string()
 }
 
+/// Strips a trailing RFC 5322 comment `(text)` including any
+/// whitespace before it.
+fn strip_trailing_comment(addr: &str) -> &str {
+    if let Some(pos) = addr.rfind('(') {
+        let before = &addr[..pos];
+        before.trim_end()
+    } else {
+        addr
+    }
+}
+
 /// Builds a deduplication key for a parsed mail message.
 ///
-/// Uses `Message-ID` when present; falls back to `path:timestamp`
-/// so distinct messages without a `Message-ID` are not collapsed.
+/// Uses `Message-ID` when present and non-empty; falls back to
+/// `path:timestamp` so distinct messages without a `Message-ID`
+/// are not collapsed.
 pub fn make_dedup_key(message_id: Option<&str>, path: &str, received_at: i64) -> String {
     message_id
+        .filter(|id| !id.trim().is_empty())
         .map(|id| id.to_string())
         .unwrap_or_else(|| format!("{}:{}", path, received_at))
 }
@@ -103,6 +121,14 @@ mod tests {
         assert_eq!(extract_sender_domain("user@"), None);
     }
 
+    #[test]
+    fn domain_strips_trailing_comment() {
+        assert_eq!(
+            extract_sender_domain("noreply@acme.org (Acme Inc)").as_deref(),
+            Some("acme.org")
+        );
+    }
+
     // ── extract_sender_address ─────────────────────────────────
 
     #[test]
@@ -131,6 +157,14 @@ mod tests {
         assert_eq!(
             extract_sender_address("<  addr@domain.com  >"),
             "addr@domain.com"
+        );
+    }
+
+    #[test]
+    fn address_unclosed_bracket_returns_trimmed() {
+        assert_eq!(
+            extract_sender_address("John <john@example.com"),
+            "John <john@example.com"
         );
     }
 
@@ -182,6 +216,23 @@ mod tests {
     fn dedup_fallback_different_timestamp_different_key() {
         let k1 = make_dedup_key(None, "/p.emlx", 100);
         let k2 = make_dedup_key(None, "/p.emlx", 200);
+        assert_ne!(k1, k2);
+    }
+
+    #[test]
+    fn dedup_empty_message_id_falls_back() {
+        let k1 = make_dedup_key(Some(""), "/a.emlx", 100);
+        let k2 = make_dedup_key(Some(""), "/b.emlx", 100);
+        assert_ne!(
+            k1, k2,
+            "empty Message-ID should fall back to path:timestamp"
+        );
+    }
+
+    #[test]
+    fn dedup_whitespace_message_id_falls_back() {
+        let k1 = make_dedup_key(Some("   "), "/a.emlx", 100);
+        let k2 = make_dedup_key(Some("   "), "/b.emlx", 100);
         assert_ne!(k1, k2);
     }
 
