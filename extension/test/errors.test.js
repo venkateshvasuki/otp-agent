@@ -84,17 +84,17 @@ describe("surfaceError", () => {
 
   it("uses sentinel for an unknown message string", () => {
     surfaceError({ ok: false, message: "x123456" });
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "<no message>");
+    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "unknown_error");
   });
 
   it("uses sentinel for a response without a message", () => {
     surfaceError({ ok: false });
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "<no message>");
+    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "unknown_error");
   });
 
   it("uses sentinel for null", () => {
     surfaceError(null);
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "<no message>");
+    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "unknown_error");
   });
 });
 

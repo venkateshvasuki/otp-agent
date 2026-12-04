@@ -31,7 +31,7 @@ export function isKnownError(msg) {
  */
 export function surfaceError(response) {
   const raw = response && response.message;
-  const msg = isKnownError(raw) ? raw : "<no message>";
+  const msg = isKnownError(raw) ? raw : "unknown_error";
   console.debug("OTP Agent:", msg);
 }
 
