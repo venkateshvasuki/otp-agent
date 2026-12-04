@@ -59,3 +59,9 @@ export function validateOTPCode(code) {
 
 tryAutofill();
 observeOTPFields(() => tryAutofill());
+
+// Reset the in-flight guard on bfcache restore so a stale pending
+// value from before the freeze does not pass the check after restore.
+addEventListener("pageshow", (e) => {
+  if (e.persisted) pending = null;
+});
