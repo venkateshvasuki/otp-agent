@@ -1,8 +1,16 @@
 import { detectOTPInputs } from "./detector.js";
 import { requestOTP } from "./messaging.js";
 import { fillOTPField } from "./fill.js";
+import { observeOTPFields } from "./observer.js";
 
-async function tryAutofill() {
+/** One in-flight request tracked per tab. */
+let pending = null;
+
+/**
+ * Best-effort autofill: detect an OTP field, request a code from the
+ * native host, and fill the field with the returned code.
+ */
+export async function tryAutofill() {
   const inputs = detectOTPInputs();
   if (inputs.length === 0) return;
 
@@ -10,7 +18,26 @@ async function tryAutofill() {
   if (!firstEmpty) return;
 
   const domain = window.location.hostname;
+
+  // Cooldown: one in-flight request at a time.
+  // If a request is already in flight and we are called from the
+  // observer (another DOM mutation), skip.  If called from the
+  // initial load we also skip because tryAutofill() already ran.
+  if (pending) return;
+
+  pending = domain;
+
   const response = await requestOTP(domain);
+
+  // Navigation cancellation: hostname changed while request was in
+  // flight.  Drop the stale response.
+  if (pending !== window.location.hostname) {
+    pending = null;
+    return;
+  }
+
+  pending = null;
+
   if (!response || !response.ok) {
     if (response && response.message) {
       console.debug("OTP Agent:", response.message);
@@ -36,4 +63,4 @@ export function validateOTPCode(code) {
 }
 
 tryAutofill();
-
+observeOTPFields(() => tryAutofill({ fromObserver: true }));
