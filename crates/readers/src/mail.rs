@@ -15,6 +15,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::normalize;
+
 /// Scans a Mail store directory for `.emlx` files and returns raw messages
 /// received within `max_age_seconds` of now.
 ///
@@ -64,7 +66,7 @@ pub fn query_mail(store_root: &str, max_age_seconds: u64) -> Result<Vec<RawMessa
             continue;
         }
 
-        let sender = extract_addr(&msg.from);
+        let sender = normalize::sender_id(&extract_addr(&msg.from));
 
         messages.push(RawMessage {
             source: Source::Mail,
@@ -243,15 +245,15 @@ fn parse_email_date(raw: &str) -> Option<DateTime<Utc>> {
     }
 
     // Fallback: try a few known formats.
-    let fmts = &[
-        "%d %b %Y %H:%M:%S %z",
-        "%d %b %Y %H:%M:%S",
-        "%a, %d %b %Y %H:%M:%S %z",
-    ];
-    for fmt in fmts {
-        if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(cleaned, fmt) {
-            return Some(DateTime::from_naive_utc_and_offset(dt, Utc));
-        }
+    // Formats with %z need DateTime::parse_from_str (FixedOffset).
+    if let Ok(dt) = DateTime::parse_from_str(cleaned, "%d %b %Y %H:%M:%S %z") {
+        return Some(dt.with_timezone(&Utc));
+    }
+    if let Ok(dt) = DateTime::parse_from_str(cleaned, "%a, %d %b %Y %H:%M:%S %z") {
+        return Some(dt.with_timezone(&Utc));
+    }
+    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(cleaned, "%d %b %Y %H:%M:%S") {
+        return Some(DateTime::from_naive_utc_and_offset(dt, Utc));
     }
 
     None
