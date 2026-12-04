@@ -68,11 +68,7 @@ pub fn retrieve(
     classify(fresh_codes, fresh_source, any_expired)
 }
 
-fn classify(
-    fresh: impl IntoIterator<Item = String>,
-    source: Option<Source>,
-    any_expired: bool,
-) -> RetrievalOutcome {
+fn classify(fresh: HashSet<String>, source: Option<Source>, any_expired: bool) -> RetrievalOutcome {
     let codes: Vec<String> = fresh.into_iter().collect();
     let count = codes.len();
 
