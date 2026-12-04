@@ -12,6 +12,7 @@ let pending = null;
  * native host, and fill the field with the returned code.
  */
 export async function tryAutofill() {
+  // Defense-in-depth: manifest.json already restricts matches to http/https.
   if (!isAllowedScheme(window.location.protocol)) return;
 
   const inputs = detectOTPInputs();

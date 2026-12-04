@@ -1,7 +1,49 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { isKnownError, surfaceError, KNOWN, isAllowedScheme } from "../src/errors.js";
 
+/**
+ * Set up jsdom + mocks for a `tryAutofill` test that needs the content-script entry.
+ * Returns the imported `tryAutofill` function.
+ * @returns {Promise<() => Promise<void>>}
+ */
+async function setupContentScript({ protocol = "https:", href = "https://example.com/login", hostname = "example.com" } = {}) {
+  document.body.innerHTML = "";
+  vi.resetModules();
+
+  vi.doMock("../src/observer.js", () => ({
+    observeOTPFields: vi.fn(),
+  }));
+
+  globalThis.chrome = {
+    runtime: { sendNativeMessage: vi.fn() },
+  };
+
+  Object.defineProperty(window, "location", {
+    value: { hostname, href, protocol },
+    writable: true,
+    configurable: true,
+  });
+
+  const mod = await import("../src/content.js");
+  return mod.tryAutofill;
+}
+
 describe("isKnownError", () => {
+  it("matches the design §5 catalog exactly", () => {
+    expect(KNOWN).toEqual([
+      "invalid_request",
+      "invalid_domain",
+      "domain_not_configured",
+      "messages_db_unavailable",
+      "mail_unavailable",
+      "access_denied",
+      "no_matching_otp",
+      "ambiguous_otp",
+      "otp_expired",
+      "timeout",
+    ]);
+  });
+
   it.each(KNOWN)("recognises '%s'", (msg) => {
     expect(isKnownError(msg)).toBe(true);
   });
@@ -76,25 +118,6 @@ describe("isAllowedScheme", () => {
 });
 
 describe("scheme validation in tryAutofill", () => {
-  /** @type {() => Promise<void>} */
-  let tryAutofill;
-
-  beforeEach(async () => {
-    document.body.innerHTML = "";
-    vi.resetModules();
-
-    vi.doMock("../src/observer.js", () => ({
-      observeOTPFields: vi.fn(),
-    }));
-
-    globalThis.chrome = {
-      runtime: { sendNativeMessage: vi.fn() },
-    };
-
-    const mod = await import("../src/content.js");
-    tryAutofill = mod.tryAutofill;
-  });
-
   afterEach(() => {
     delete globalThis.chrome;
   });
@@ -104,11 +127,7 @@ describe("scheme validation in tryAutofill", () => {
     ["file:", "file:///Users/test/page.html"],
     ["about:", "about:blank"],
   ])("does not request an OTP on a %s page", async (protocol, href) => {
-    Object.defineProperty(window, "location", {
-      value: { hostname: "", href, protocol },
-      writable: true,
-      configurable: true,
-    });
+    const tryAutofill = await setupContentScript({ protocol, href, hostname: "" });
 
     const input = document.createElement("input");
     input.autocomplete = "one-time-code";
@@ -121,43 +140,20 @@ describe("scheme validation in tryAutofill", () => {
 });
 
 describe("host error response in tryAutofill", () => {
-  /** @type {() => Promise<void>} */
-  let tryAutofill;
+  let debugSpy;
 
   beforeEach(async () => {
-    document.body.innerHTML = "";
-    vi.resetModules();
-
-    vi.doMock("../src/observer.js", () => ({
-      observeOTPFields: vi.fn(),
-    }));
-
-    globalThis.chrome = {
-      runtime: { sendNativeMessage: vi.fn() },
-    };
-
-    Object.defineProperty(window, "location", {
-      value: {
-        hostname: "example.com",
-        href: "https://example.com/login",
-        protocol: "https:",
-      },
-      writable: true,
-      configurable: true,
-    });
-
-    vi.spyOn(console, "debug").mockImplementation(() => {});
-
-    const mod = await import("../src/content.js");
-    tryAutofill = mod.tryAutofill;
+    debugSpy = vi.spyOn(console, "debug").mockImplementation(() => {});
   });
 
   afterEach(() => {
+    debugSpy.mockRestore();
     delete globalThis.chrome;
-    console.debug.mockRestore();
   });
 
-  it("does not fill the field on an error response", async () => {
+  it("does not fill the field and surfaces the error", async () => {
+    const tryAutofill = await setupContentScript();
+
     chrome.runtime.sendNativeMessage.mockResolvedValue({
       ok: false,
       message: "no_matching_otp",
@@ -171,44 +167,18 @@ describe("host error response in tryAutofill", () => {
 
     expect(input.value).toBe("");
     expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "no_matching_otp");
   });
 });
 
 describe("non-empty field not overwritten", () => {
-  /** @type {() => Promise<void>} */
-  let tryAutofill;
-
-  beforeEach(async () => {
-    document.body.innerHTML = "";
-    vi.resetModules();
-
-    vi.doMock("../src/observer.js", () => ({
-      observeOTPFields: vi.fn(),
-    }));
-
-    globalThis.chrome = {
-      runtime: { sendNativeMessage: vi.fn() },
-    };
-
-    Object.defineProperty(window, "location", {
-      value: {
-        hostname: "example.com",
-        href: "https://example.com/login",
-        protocol: "https:",
-      },
-      writable: true,
-      configurable: true,
-    });
-
-    const mod = await import("../src/content.js");
-    tryAutofill = mod.tryAutofill;
-  });
-
   afterEach(() => {
     delete globalThis.chrome;
   });
 
   it("does not overwrite a field that already has a value", async () => {
+    const tryAutofill = await setupContentScript();
+
     chrome.runtime.sendNativeMessage.mockResolvedValue({
       ok: true,
       code: "123456",
