@@ -2,7 +2,8 @@
 
 //! Typedstream-attributedBody decoder for Messages content.
 //!
-//! Validates the `04 <len> "streamtyped" 81 <version>` header, then
+//! Checks the `04 <len> "streamtyped"` header magic and literal, skips the
+//! version byte, then
 //! scans forward for an `NSString` or `NSMutableString` class literal and
 //! extracts the string payload that follows the class's `2B` instance marker.
 //! The length prefix uses Apple's typedstream varint convention:
