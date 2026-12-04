@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{self, Cursor, Read};
 
 use otp_core::error::OtpError;
 use otp_host::protocol::{self, MAX_FRAME_SIZE};
@@ -12,35 +12,42 @@ fn encode_frame(json: &str) -> Vec<u8> {
 }
 
 #[test]
-fn round_trip_simple_json() {
-    let input = r#"{"action":"get_otp","domain":"example.com"}"#;
-    let encoded = encode_frame(input);
-    let mut cursor = Cursor::new(&encoded[..]);
-    let decoded = protocol::read_frame(&mut cursor).unwrap();
-    assert_eq!(decoded, Some(input.to_string()));
+fn round_trips() {
+    let cases = [
+        r#"{"action":"get_otp","domain":"example.com"}"#,
+        "{}",
+        // multi-byte chars catch bytes-vs-char length bugs
+        r#"{"domain":"café.com","code":"★"}"#,
+    ];
+    for input in cases {
+        let encoded = encode_frame(input);
+        let mut cursor = Cursor::new(&encoded[..]);
+        let decoded = protocol::read_frame(&mut cursor).unwrap();
+        assert_eq!(
+            decoded,
+            Some(input.to_string()),
+            "round-trip failed for: {input}"
+        );
+    }
 }
 
 #[test]
-fn round_trip_empty_object() {
-    let input = "{}";
-    let encoded = encode_frame(input);
-    let mut cursor = Cursor::new(&encoded[..]);
-    let decoded = protocol::read_frame(&mut cursor).unwrap();
-    assert_eq!(decoded, Some(input.to_string()));
-}
+fn literal_bytes_little_endian() {
+    // "{}" → 2 bytes → LE [0x02, 0x00, 0x00, 0x00, b'{', b'}']
+    let mut write_buf = Vec::new();
+    protocol::write_frame(&mut write_buf, "{}").unwrap();
+    assert_eq!(write_buf, [0x02, 0x00, 0x00, 0x00, b'{', b'}']);
 
-#[test]
-fn round_trip_unicode_chars() {
-    let input = r#"{"domain":"café.com","code":"★"}"#;
-    let encoded = encode_frame(input);
-    let mut cursor = Cursor::new(&encoded[..]);
+    // read_frame accepts the same literal bytes.
+    let read_buf = [0x02, 0x00, 0x00, 0x00, b'{', b'}'];
+    let mut cursor = Cursor::new(&read_buf[..]);
     let decoded = protocol::read_frame(&mut cursor).unwrap();
-    assert_eq!(decoded, Some(input.to_string()));
+    assert_eq!(decoded, Some("{}".to_string()));
 }
 
 #[test]
 fn truncated_frame_missing_body_bytes() {
-    // Write a length prefix claiming 1024 bytes but provide only 10.
+    // Length prefix claims 1024 bytes but only 10 bytes follow.
     let mut buf = Vec::new();
     buf.extend_from_slice(&1024u32.to_le_bytes());
     buf.extend_from_slice(b"only ten");
@@ -60,10 +67,9 @@ fn zero_length_frame_returns_empty() {
 
 #[test]
 fn overlong_frame_rejected() {
-    // Length prefix exceeding MAX_FRAME_SIZE must be rejected.
+    // Length exceeding MAX_FRAME_SIZE rejected before reading body.
     let mut buf = Vec::new();
     buf.extend_from_slice(&(MAX_FRAME_SIZE + 1).to_le_bytes());
-    // No body bytes — rejection should happen before trying to read body.
     let mut cursor = Cursor::new(&buf[..]);
     let result = protocol::read_frame(&mut cursor);
     assert!(matches!(result, Err(OtpError::InvalidRequest)));
@@ -71,8 +77,7 @@ fn overlong_frame_rejected() {
 
 #[test]
 fn frame_at_max_size_boundary_accepted() {
-    // A frame exactly at MAX_FRAME_SIZE with valid UTF-8 is accepted.
-    // We test the read path: length = MAX_FRAME_SIZE, then valid bytes.
+    // Exactly MAX_FRAME_SIZE with valid UTF-8 — off-by-one guard.
     let payload = "x".repeat(MAX_FRAME_SIZE as usize);
     let encoded = encode_frame(&payload);
     let mut cursor = Cursor::new(&encoded[..]);
@@ -82,7 +87,6 @@ fn frame_at_max_size_boundary_accepted() {
 
 #[test]
 fn non_utf8_payload_rejected() {
-    // Valid length prefix, but body contains invalid UTF-8 (0xFF byte).
     let invalid = vec![0xFFu8; 3];
     let mut buf = Vec::new();
     buf.extend_from_slice(&(invalid.len() as u32).to_le_bytes());
@@ -94,7 +98,6 @@ fn non_utf8_payload_rejected() {
 
 #[test]
 fn eof_on_length_prefix_returns_none() {
-    // Zero bytes available for the 4-byte length prefix → clean EOF.
     let buf: [u8; 0] = [];
     let mut cursor = Cursor::new(&buf[..]);
     let decoded = protocol::read_frame(&mut cursor).unwrap();
@@ -103,7 +106,7 @@ fn eof_on_length_prefix_returns_none() {
 
 #[test]
 fn partial_length_prefix_returns_error() {
-    // Only 2 of 4 length bytes available.
+    // Only 2 of 4 length bytes — EOF mid-prefix.
     let buf = [0x01u8, 0x00];
     let mut cursor = Cursor::new(&buf[..]);
     let result = protocol::read_frame(&mut cursor);
@@ -138,7 +141,72 @@ fn multiple_frames_read_sequentially() {
             .expect("unexpected EOF");
         assert_eq!(decoded, *expected);
     }
-    // No more frames.
     let drained = protocol::read_frame(&mut cursor).unwrap();
     assert_eq!(drained, None);
+}
+
+// ---- protocol.rs retry and IO-error coverage ----
+
+/// Returns `Err(Interrupted)` the first `skip` calls, then delegates.
+struct InterruptedReader<'a> {
+    inner: &'a [u8],
+    pos: usize,
+    interrupt_remaining: usize,
+    /// If set, after interrupts are exhausted, return this error instead of data.
+    fail_after: Option<io::ErrorKind>,
+}
+
+impl<'a> InterruptedReader<'a> {
+    fn new(inner: &'a [u8], interrupt_count: usize) -> Self {
+        Self {
+            inner,
+            pos: 0,
+            interrupt_remaining: interrupt_count,
+            fail_after: None,
+        }
+    }
+
+    fn with_fail_after(mut self, kind: io::ErrorKind) -> Self {
+        self.fail_after = Some(kind);
+        self
+    }
+}
+
+impl Read for InterruptedReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.interrupt_remaining > 0 {
+            self.interrupt_remaining -= 1;
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "fake interrupt"));
+        }
+        if let Some(kind) = self.fail_after {
+            self.fail_after = None;
+            return Err(io::Error::new(kind, "fake IO error"));
+        }
+        if self.pos >= self.inner.len() {
+            return Ok(0);
+        }
+        let n = buf.len().min(self.inner.len() - self.pos);
+        buf[..n].copy_from_slice(&self.inner[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+#[test]
+fn read_frame_retries_on_interrupted() {
+    let frame = encode_frame(r#"{"ok":true}"#);
+    // 3 interrupts in the length-prefix loop, then data.
+    let mut reader = InterruptedReader::new(&frame, 3);
+    let decoded = protocol::read_frame(&mut reader).unwrap();
+    assert_eq!(decoded, Some(r#"{"ok":true}"#.to_string()));
+}
+
+#[test]
+fn read_frame_non_interrupted_io_error_is_fatal() {
+    let frame = encode_frame(r#"{"ok":true}"#);
+    // 2 interrupts, then a non-Interrupted IO error.
+    let mut reader =
+        InterruptedReader::new(&frame, 2).with_fail_after(io::ErrorKind::PermissionDenied);
+    let result = protocol::read_frame(&mut reader);
+    assert!(matches!(result, Err(OtpError::InvalidRequest)));
 }
