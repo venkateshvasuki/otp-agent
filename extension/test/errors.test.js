@@ -1,22 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { isKnownError, surfaceError } from "../src/errors.js";
-import { isAllowedScheme } from "../src/content.js";
+import { isKnownError, surfaceError, KNOWN, isAllowedScheme } from "../src/errors.js";
 
 describe("isKnownError", () => {
-  const known = [
-    "invalid_request",
-    "invalid_domain",
-    "domain_not_configured",
-    "messages_db_unavailable",
-    "mail_unavailable",
-    "access_denied",
-    "no_matching_otp",
-    "ambiguous_otp",
-    "otp_expired",
-    "timeout",
-  ];
-
-  it.each(known)("recognises '%s'", (msg) => {
+  it.each(KNOWN)("recognises '%s'", (msg) => {
     expect(isKnownError(msg)).toBe(true);
   });
 
@@ -43,71 +29,30 @@ describe("surfaceError", () => {
     debugSpy.mockRestore();
   });
 
-  it("logs the error message from a valid error response", () => {
-    surfaceError({ ok: false, message: "no_matching_otp" });
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "no_matching_otp");
+  it.each(KNOWN)("logs known message '%s' without throwing", (msg) => {
+    let threw = false;
+    try {
+      surfaceError({ ok: false, message: msg });
+    } catch {
+      threw = true;
+    }
+    expect(threw).toBe(false);
+    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", msg);
   });
 
-  it("logs 'unknown_error' for a response without a message", () => {
+  it("uses sentinel for an unknown message string", () => {
+    surfaceError({ ok: false, message: "x123456" });
+    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "<no message>");
+  });
+
+  it("uses sentinel for a response without a message", () => {
     surfaceError({ ok: false });
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "unknown_error");
+    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "<no message>");
   });
 
-  it("logs 'unknown_error' for null", () => {
+  it("uses sentinel for null", () => {
     surfaceError(null);
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "unknown_error");
-  });
-
-  it("does not throw for any known error message", () => {
-    const messages = [
-      "invalid_request",
-      "invalid_domain",
-      "domain_not_configured",
-      "messages_db_unavailable",
-      "mail_unavailable",
-      "access_denied",
-      "no_matching_otp",
-      "ambiguous_otp",
-      "otp_expired",
-      "timeout",
-    ];
-
-    for (const msg of messages) {
-      let threw = false;
-      try {
-        surfaceError({ ok: false, message: msg });
-      } catch {
-        threw = true;
-      }
-      expect(threw).toBe(false);
-    }
-  });
-
-  it("logs without throwing for every error response shape", () => {
-    const shapes = [
-      { ok: false, message: "invalid_request" },
-      { ok: false, message: "invalid_domain" },
-      { ok: false, message: "domain_not_configured" },
-      { ok: false, message: "messages_db_unavailable" },
-      { ok: false, message: "mail_unavailable" },
-      { ok: false, message: "access_denied" },
-      { ok: false, message: "no_matching_otp" },
-      { ok: false, message: "ambiguous_otp" },
-      { ok: false, message: "otp_expired" },
-      { ok: false, message: "timeout" },
-      { ok: false },
-      null,
-    ];
-
-    for (const shape of shapes) {
-      let threw = false;
-      try {
-        surfaceError(shape);
-      } catch {
-        threw = true;
-      }
-      expect(threw).toBe(false);
-    }
+    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "<no message>");
   });
 });
 
@@ -154,13 +99,13 @@ describe("scheme validation in tryAutofill", () => {
     delete globalThis.chrome;
   });
 
-  it("does not request an OTP on a chrome:// page", async () => {
+  it.each([
+    ["chrome:", "chrome://extensions"],
+    ["file:", "file:///Users/test/page.html"],
+    ["about:", "about:blank"],
+  ])("does not request an OTP on a %s page", async (protocol, href) => {
     Object.defineProperty(window, "location", {
-      value: {
-        hostname: "",
-        href: "chrome://extensions",
-        protocol: "chrome:",
-      },
+      value: { hostname: "", href, protocol },
       writable: true,
       configurable: true,
     });
@@ -173,36 +118,49 @@ describe("scheme validation in tryAutofill", () => {
 
     expect(chrome.runtime.sendNativeMessage).not.toHaveBeenCalled();
   });
+});
 
-  it("does not request an OTP on a file:// page", async () => {
+describe("host error response in tryAutofill", () => {
+  /** @type {() => Promise<void>} */
+  let tryAutofill;
+
+  beforeEach(async () => {
+    document.body.innerHTML = "";
+    vi.resetModules();
+
+    vi.doMock("../src/observer.js", () => ({
+      observeOTPFields: vi.fn(),
+    }));
+
+    globalThis.chrome = {
+      runtime: { sendNativeMessage: vi.fn() },
+    };
+
     Object.defineProperty(window, "location", {
       value: {
-        hostname: "",
-        href: "file:///Users/test/page.html",
-        protocol: "file:",
+        hostname: "example.com",
+        href: "https://example.com/login",
+        protocol: "https:",
       },
       writable: true,
       configurable: true,
     });
 
-    const input = document.createElement("input");
-    input.autocomplete = "one-time-code";
-    document.body.appendChild(input);
+    vi.spyOn(console, "debug").mockImplementation(() => {});
 
-    await tryAutofill();
-
-    expect(chrome.runtime.sendNativeMessage).not.toHaveBeenCalled();
+    const mod = await import("../src/content.js");
+    tryAutofill = mod.tryAutofill;
   });
 
-  it("does not request an OTP on an about: page", async () => {
-    Object.defineProperty(window, "location", {
-      value: {
-        hostname: "",
-        href: "about:blank",
-        protocol: "about:",
-      },
-      writable: true,
-      configurable: true,
+  afterEach(() => {
+    delete globalThis.chrome;
+    console.debug.mockRestore();
+  });
+
+  it("does not fill the field on an error response", async () => {
+    chrome.runtime.sendNativeMessage.mockResolvedValue({
+      ok: false,
+      message: "no_matching_otp",
     });
 
     const input = document.createElement("input");
@@ -211,7 +169,8 @@ describe("scheme validation in tryAutofill", () => {
 
     await tryAutofill();
 
-    expect(chrome.runtime.sendNativeMessage).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
+    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -262,7 +221,6 @@ describe("non-empty field not overwritten", () => {
 
     await tryAutofill();
 
-    // Not called because every field is non-empty — no request issued.
     expect(chrome.runtime.sendNativeMessage).not.toHaveBeenCalled();
     expect(input.value).toBe("existing-value");
   });

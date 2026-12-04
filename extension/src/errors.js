@@ -1,7 +1,7 @@
 // Error messages from design §5 error catalog.
-// The extension must not invent codes.
+// Only catalog strings reach the log; anything else is suppressed.
 
-const KNOWN = Object.freeze([
+export const KNOWN = Object.freeze([
   "invalid_request",
   "invalid_domain",
   "domain_not_configured",
@@ -25,9 +25,21 @@ export function isKnownError(msg) {
 
 /**
  * Surface a host error response to the console without throwing.
- * @param {{ ok: boolean, message?: string } | null} response
+ * Only catalog messages are logged; unknown or missing messages
+ * use a non-code sentinel.
+ * @param {{ ok?: boolean, message?: unknown } | null | undefined} response
  */
 export function surfaceError(response) {
-  const msg = response && response.message ? response.message : "unknown_error";
+  const raw = response && response.message;
+  const msg = isKnownError(raw) ? raw : "<no message>";
   console.debug("OTP Agent:", msg);
+}
+
+/**
+ * Design §7: accept only http: and https: pages.
+ * @param {string} protocol
+ * @returns {boolean}
+ */
+export function isAllowedScheme(protocol) {
+  return protocol === "http:" || protocol === "https:";
 }
