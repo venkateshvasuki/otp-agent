@@ -1,11 +1,32 @@
 #![forbid(unsafe_code)]
 
+use clap::Parser;
+
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() > 1 && args[1] == "--native" {
+    let cli = otp_host::cli::Cli::parse();
+
+    if std::env::args().any(|a| a == "--native") {
         otp_host::native::run_native_loop();
-    } else {
-        let _cli = otp_host::cli::parse(args);
-        eprintln!("CLI mode not yet implemented");
+        return;
+    }
+
+    match cli.command {
+        otp_host::cli::Command::Get(args) => {
+            if args.debug {
+                eprintln!(
+                    "debug: domain={} source={} max_age={}",
+                    args.domain, args.source, args.max_age_seconds
+                );
+            }
+            let outcome = otp_host::cli::execute_get(&args);
+            if args.debug {
+                eprintln!("debug: outcome={:?}", outcome);
+            }
+            let json = serde_json::to_string(&outcome).unwrap_or_default();
+            println!("{json}");
+            if !outcome.ok {
+                std::process::exit(1);
+            }
+        }
     }
 }

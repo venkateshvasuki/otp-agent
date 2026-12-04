@@ -1,0 +1,5 @@
+{
+  "domains": {
+    "accounts.example.com": ["Example Inc", "example.com"]
+  }
+}
