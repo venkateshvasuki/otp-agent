@@ -13,7 +13,7 @@ SPEC_DIR="$REPO_ROOT/docs/tla"
 TLA2TOOLS_VERSION="1.8.0"
 TLA2TOOLS_URL="https://github.com/tlaplus/tlaplus/releases/download/v${TLA2TOOLS_VERSION}/tla2tools.jar"
 # SHA-256 of the pinned tla2tools.jar v1.8.0 — upstream asset replaced 2026-12-03.
-TLA2TOOLS_SHA256="05d7411488abe0abaa2a9f6c8cbb2a1cfa5003e25775b3b8e4c80999bb32f63e"
+TLA2TOOLS_SHA256="f2f243b0a8207e164e7291ef14d0c1fae7be9c7ff00f3b613a72fc407ac4e22a"
 
 mkdir -p "$CACHE_DIR"
 
