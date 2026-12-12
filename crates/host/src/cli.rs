@@ -5,6 +5,7 @@
 //! Mail and `all` sources arrive in a later ticket.
 
 use clap::{Args, Parser, Subcommand};
+use otp_core::config::Config;
 use otp_core::engine;
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
@@ -77,15 +78,20 @@ pub fn execute_get(args: &GetArgs) -> RetrievalOutcome {
         return failure(OtpError::InvalidRequest);
     }
 
+    let cfg = match Config::load() {
+        Ok(c) => c,
+        Err(_) => return failure(OtpError::InvalidRequest),
+    };
+
     let db_path = expand_path(&args.db_path);
     let registry_path = expand_path(&args.registry);
 
-    let registry = match load_registry_file(&registry_path) {
+    let registry = match load_registry_file(&registry_path, &cfg) {
         Ok(r) => r,
         Err(e) => return failure(e),
     };
 
-    let msgs = match messages::query_messages(&db_path, args.max_age_seconds) {
+    let msgs = match messages::query_messages(&db_path, args.max_age_seconds, &cfg) {
         Ok(v) => v,
         Err(e) => return failure(e),
     };
@@ -98,17 +104,17 @@ pub fn execute_get(args: &GetArgs) -> RetrievalOutcome {
         delivery_hint: None,
     };
 
-    engine::retrieve(&registry, &req, &msgs)
+    engine::retrieve(&registry, &req, &msgs, &cfg)
 }
 
 /// Read and parse the registry file, mapping IO errors to catalog strings.
-fn load_registry_file(path: &str) -> Result<DomainRegistry, OtpError> {
+fn load_registry_file(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpError> {
     let json = std::fs::read_to_string(path).map_err(|e| match e.kind() {
         io::ErrorKind::PermissionDenied => OtpError::AccessDenied,
         _ => OtpError::InvalidRequest,
     })?;
 
-    DomainRegistry::load(&json).map_err(|_| OtpError::InvalidRequest)
+    DomainRegistry::load(&json, cfg).map_err(|_| OtpError::InvalidRequest)
 }
 
 /// Expand a leading `~/` to the user's home directory.

@@ -10,17 +10,13 @@ pub(crate) const APPLE_EPOCH_SECONDS: i64 = 978_307_200;
 /// Nanoseconds per second.
 const NANOS_PER_SECOND: i64 = 1_000_000_000;
 
-/// Seconds-vs-nanoseconds magnitude threshold.
-/// Values above this are treated as nanoseconds; values at-or-below as seconds.
-const NS_THRESHOLD: i64 = 10 * NANOS_PER_SECOND;
-
 /// Converts an Apple-epoch timestamp to a UTC [`DateTime`].
 ///
 /// Detects second-vs-nanosecond magnitude:
-/// values ≤ `10_000_000_000` are treated as seconds,
+/// values ≤ `ns_threshold` are treated as seconds,
 /// values above that are treated as nanoseconds.
-pub fn apple_epoch_to_utc(raw: i64) -> Option<DateTime<Utc>> {
-    let seconds_since_apple_epoch = if raw > NS_THRESHOLD {
+pub fn apple_epoch_to_utc(raw: i64, ns_threshold: i64) -> Option<DateTime<Utc>> {
+    let seconds_since_apple_epoch = if raw > ns_threshold {
         raw.checked_div(NANOS_PER_SECOND)?
     } else {
         raw
@@ -62,11 +58,13 @@ mod tests {
     use chrono::Datelike;
     use chrono::Timelike;
 
+    const TEST_NS_THRESHOLD: i64 = 10_000_000_000;
+
     // ── apple_epoch_to_utc ──────────────────────────────────────────
 
     #[test]
     fn apple_epoch_zero_is_2001() {
-        let dt = apple_epoch_to_utc(0).expect("zero should map to Apple epoch");
+        let dt = apple_epoch_to_utc(0, TEST_NS_THRESHOLD).expect("zero should map to Apple epoch");
         assert_eq!(dt.year(), 2001);
         assert_eq!(dt.month(), 1);
         assert_eq!(dt.day(), 1);
@@ -79,7 +77,7 @@ mod tests {
     fn seconds_value_maps_correctly() {
         // 2024-01-01T00:00:00Z = Unix 1704067200
         // Apple epoch seconds for that = 1704067200 - 978307200 = 725760000
-        let dt = apple_epoch_to_utc(725_760_000).expect("seconds value");
+        let dt = apple_epoch_to_utc(725_760_000, TEST_NS_THRESHOLD).expect("seconds value");
         assert_eq!(dt.year(), 2024);
         assert_eq!(dt.month(), 1);
         assert_eq!(dt.day(), 1);
@@ -88,7 +86,8 @@ mod tests {
     #[test]
     fn nanoseconds_value_maps_correctly() {
         // Same date as above but in nanoseconds: 725_760_000 * 1e9 = 725_760_000_000_000_000
-        let dt = apple_epoch_to_utc(725_760_000_000_000_000).expect("nanoseconds value");
+        let dt = apple_epoch_to_utc(725_760_000_000_000_000, TEST_NS_THRESHOLD)
+            .expect("nanoseconds value");
         assert_eq!(dt.year(), 2024);
         assert_eq!(dt.month(), 1);
         assert_eq!(dt.day(), 1);
@@ -96,7 +95,7 @@ mod tests {
 
     #[test]
     fn near_threshold_seconds_treated_as_seconds() {
-        let dt = apple_epoch_to_utc(NS_THRESHOLD).expect("at threshold");
+        let dt = apple_epoch_to_utc(TEST_NS_THRESHOLD, TEST_NS_THRESHOLD).expect("at threshold");
         // 2001-01-01 + 10_000_000_000 s = 2317-11-21
         assert_eq!(dt.year(), 2317);
     }
@@ -104,7 +103,8 @@ mod tests {
     #[test]
     fn above_threshold_treated_as_nanoseconds() {
         // 10_000_000_001 is above threshold → treated as nanoseconds → ~10 seconds
-        let dt = apple_epoch_to_utc(10_000_000_001).expect("just above threshold nanos");
+        let dt = apple_epoch_to_utc(10_000_000_001, TEST_NS_THRESHOLD)
+            .expect("just above threshold nanos");
         assert_eq!(dt.year(), 2001);
         assert_eq!(dt.second(), 10);
     }
@@ -112,23 +112,23 @@ mod tests {
     #[test]
     fn large_value_still_works() {
         // i64::MAX nanoseconds -> ~9e9 seconds -> well within UTC range.
-        assert!(apple_epoch_to_utc(i64::MAX).is_some());
+        assert!(apple_epoch_to_utc(i64::MAX, TEST_NS_THRESHOLD).is_some());
     }
 
     #[test]
     fn i64_min_overflow_is_none() {
-        assert!(apple_epoch_to_utc(i64::MIN).is_none());
+        assert!(apple_epoch_to_utc(i64::MIN, TEST_NS_THRESHOLD).is_none());
     }
 
     #[test]
     fn negative_one_second_before_epoch() {
-        let dt = apple_epoch_to_utc(-1).expect("-1 second before Apple epoch");
+        let dt = apple_epoch_to_utc(-1, TEST_NS_THRESHOLD).expect("-1 second before Apple epoch");
         assert_eq!(dt.year(), 2000);
     }
 
     #[test]
     fn negative_day_before_epoch() {
-        let dt = apple_epoch_to_utc(-86_400).expect("-1 day before Apple epoch");
+        let dt = apple_epoch_to_utc(-86_400, TEST_NS_THRESHOLD).expect("-1 day before Apple epoch");
         assert_eq!(dt.year(), 2000);
         assert_eq!(dt.month(), 12);
         assert_eq!(dt.day(), 31);

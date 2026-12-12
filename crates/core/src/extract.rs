@@ -2,6 +2,8 @@
 
 //! Deterministic OTP extraction from message text.
 
+use crate::config::Config;
+
 /// A numeric OTP code extracted from a message body.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ExtractedCode {
@@ -17,37 +19,6 @@ impl std::fmt::Debug for ExtractedCode {
     }
 }
 
-/// OTP-related keywords that signal a message carries a verification code (case-insensitive).
-const OTP_KEYWORDS: &[&str] = &[
-    "otp",
-    "verification code",
-    "security code",
-    "login code",
-    "authentication code",
-    "one-time password",
-    "passcode",
-];
-
-/// Context words that suggest a nearby number is NOT an OTP.
-const NON_OTP_TERMS: &[&str] = &[
-    "transaction",
-    "reference",
-    "account",
-    "order",
-    "tracking",
-    "confirmation",
-    "invoice",
-    "payment",
-];
-
-/// Currency symbols and codes that prefix amounts.
-const CURRENCY_SYMBOLS: &[char] = &['$', '€', '£', '¥'];
-const CURRENCY_CODES: &[&str] = &["usd", "eur", "gbp"];
-
-/// Bytes of surrounding context examined by each guardrail.
-/// Small enough to be cheap; large enough to catch adjacent labels.
-const CONTEXT_WINDOW_BYTES: usize = 20;
-
 /// Extracts candidate OTP codes (4–8 digit numeric sequences) from `text`.
 ///
 /// Returns zero or more candidates. A message must contain at least one
@@ -59,10 +30,14 @@ const CONTEXT_WINDOW_BYTES: usize = 20;
 /// An 8-digit run starting with `19` or `20` is treated as a YYYYMMDD date
 /// and never extracted.  This false-rejects ~2% of legitimate 8-digit OTPs
 /// that happen to start with those prefixes; the system fails closed.
-pub fn extract_codes(text: &str) -> Vec<ExtractedCode> {
+pub fn extract_codes(text: &str, cfg: &Config) -> Vec<ExtractedCode> {
     let lower = text.to_lowercase();
 
-    if !OTP_KEYWORDS.iter().any(|kw| lower.contains(kw)) {
+    if !cfg
+        .otp_keywords
+        .iter()
+        .any(|kw| lower.contains(kw.as_str()))
+    {
         return vec![];
     }
 
@@ -88,12 +63,11 @@ pub fn extract_codes(text: &str) -> Vec<ExtractedCode> {
 
         let digits = &text[start..i];
 
-        // 8-digit runs starting with 19 or 20 are YYYYMMDD dates.
         if dates_like_yyyymmdd(digits) {
             continue;
         }
 
-        if currency_prefix(text, start) {
+        if currency_prefix(text, start, cfg) {
             continue;
         }
 
@@ -105,8 +79,8 @@ pub fn extract_codes(text: &str) -> Vec<ExtractedCode> {
             continue;
         }
 
-        let ctx_window = context_window(text, start, i);
-        if non_otp_term_nearby(&ctx_window) {
+        let ctx_window = context_window(text, start, i, cfg.context_window_bytes);
+        if non_otp_term_nearby(&ctx_window, cfg) {
             continue;
         }
 
@@ -119,18 +93,15 @@ pub fn extract_codes(text: &str) -> Vec<ExtractedCode> {
 }
 
 /// Returns the window-start byte offset, floored to a char boundary.
-fn ctx_window_start(text: &str, start: usize) -> usize {
-    let raw = start.saturating_sub(CONTEXT_WINDOW_BYTES);
+fn ctx_window_start(text: &str, start: usize, ctx_bytes: usize) -> usize {
+    let raw = start.saturating_sub(ctx_bytes);
     floor_char_boundary(text, raw)
 }
 
 /// Returns a lowercase context window around `start..end`, clamped to char boundaries.
-fn context_window(text: &str, start: usize, end: usize) -> String {
-    let cs = ctx_window_start(text, start);
-    let ce = ceil_char_boundary(
-        text,
-        end.saturating_add(CONTEXT_WINDOW_BYTES).min(text.len()),
-    );
+fn context_window(text: &str, start: usize, end: usize, ctx_bytes: usize) -> String {
+    let cs = ctx_window_start(text, start, ctx_bytes);
+    let ce = ceil_char_boundary(text, end.saturating_add(ctx_bytes).min(text.len()));
     text[cs..ce].to_lowercase()
 }
 
@@ -156,18 +127,23 @@ fn dates_like_yyyymmdd(digits: &str) -> bool {
     digits.len() == 8 && (digits.starts_with("19") || digits.starts_with("20"))
 }
 
-fn currency_prefix(text: &str, start: usize) -> bool {
-    let cs = ctx_window_start(text, start);
+fn currency_prefix(text: &str, start: usize, cfg: &Config) -> bool {
+    let cs = ctx_window_start(text, start, cfg.context_window_bytes);
     let before = &text[cs..start];
     let lower = before.to_lowercase();
-    CURRENCY_SYMBOLS.iter().any(|s| before.ends_with(*s))
-        || CURRENCY_CODES
+    cfg.currency_symbols
+        .iter()
+        .any(|s| before.ends_with(s.as_str()))
+        || cfg
+            .currency_codes
             .iter()
-            .any(|code| lower.trim_end().ends_with(code))
+            .any(|code| lower.trim_end().ends_with(code.as_str()))
 }
 
-fn non_otp_term_nearby(ctx_lower: &str) -> bool {
-    NON_OTP_TERMS.iter().any(|t| ctx_lower.contains(t))
+fn non_otp_term_nearby(ctx_lower: &str, cfg: &Config) -> bool {
+    cfg.non_otp_terms
+        .iter()
+        .any(|t| ctx_lower.contains(t.as_str()))
 }
 
 /// Returns true when the digit span at `start..end` is connected to
@@ -217,12 +193,18 @@ fn is_date_pattern(text: &str, start: usize, end: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
+
+    fn test_cfg() -> Config {
+        Config::default()
+    }
 
     // ── keyword detection ──
 
     #[test]
     fn keyword_case_insensitive() {
-        let codes = extract_codes("Your OtP is 123456");
+        let cfg = test_cfg();
+        let codes = extract_codes("Your OtP is 123456", &cfg);
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "123456");
     }
@@ -243,19 +225,22 @@ mod tests {
 
     #[test]
     fn rejects_3_digit() {
-        let codes = extract_codes("OTP: 123");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP: 123", &cfg);
         assert_eq!(codes, vec![]);
     }
 
     #[test]
     fn rejects_9_digit() {
-        let codes = extract_codes("OTP: 123456789");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP: 123456789", &cfg);
         assert_eq!(codes, vec![]);
     }
 
     #[test]
     fn extracts_8_digit_non_date() {
-        let codes = extract_codes("OTP: 99123456");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP: 99123456", &cfg);
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "99123456");
     }
@@ -264,7 +249,8 @@ mod tests {
 
     #[test]
     fn multiple_distinct_codes_returned() {
-        let codes = extract_codes("OTP: 123456 is also visible as 654321");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP: 123456 is also visible as 654321", &cfg);
         assert_eq!(codes.len(), 2);
         let vals: Vec<&str> = codes.iter().map(|c| c.code.as_str()).collect();
         assert!(vals.contains(&"123456"));
@@ -273,7 +259,8 @@ mod tests {
 
     #[test]
     fn same_code_twice_returns_both() {
-        let codes = extract_codes("OTP: 123456. Repeat: 123456");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP: 123456. Repeat: 123456", &cfg);
         assert_eq!(codes.len(), 2);
         assert_eq!(codes[0].code, "123456");
         assert_eq!(codes[1].code, "123456");
@@ -283,19 +270,22 @@ mod tests {
 
     #[test]
     fn rejects_hyphenated_phone() {
-        let codes = extract_codes("Verification code 555-123-4567");
+        let cfg = test_cfg();
+        let codes = extract_codes("Verification code 555-123-4567", &cfg);
         assert!(codes.is_empty(), "should reject hyphenated phone groups");
     }
 
     #[test]
     fn rejects_parenthesized_phone() {
-        let codes = extract_codes("Your OTP: Call (555) 123-4567");
+        let cfg = test_cfg();
+        let codes = extract_codes("Your OTP: Call (555) 123-4567", &cfg);
         assert!(codes.is_empty(), "should reject parenthesized phone");
     }
 
     #[test]
     fn rejects_leading_plus_phone() {
-        let codes = extract_codes("Security code +1-555-123-4567");
+        let cfg = test_cfg();
+        let codes = extract_codes("Security code +1-555-123-4567", &cfg);
         assert!(codes.is_empty(), "should reject intl phone with +");
     }
 
@@ -303,27 +293,31 @@ mod tests {
 
     #[test]
     fn code_next_to_slash_date_still_extracted() {
-        let codes = extract_codes("Your OTP code for 12/31/2024 is 123456");
+        let cfg = test_cfg();
+        let codes = extract_codes("Your OTP code for 12/31/2024 is 123456", &cfg);
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "123456");
     }
 
     #[test]
     fn code_next_to_dash_date_still_extracted() {
-        let codes = extract_codes("Login code sent on 2024-12-31: 123456");
+        let cfg = test_cfg();
+        let codes = extract_codes("Login code sent on 2024-12-31: 123456", &cfg);
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "123456");
     }
 
     #[test]
     fn rejects_yyyymmdd_date() {
-        let codes = extract_codes("Your OTP: 20241231");
+        let cfg = test_cfg();
+        let codes = extract_codes("Your OTP: 20241231", &cfg);
         assert!(codes.is_empty(), "should reject YYYYMMDD date");
     }
 
     #[test]
     fn rejects_19xx_date() {
-        let codes = extract_codes("One-time password: 19991231");
+        let cfg = test_cfg();
+        let codes = extract_codes("One-time password: 19991231", &cfg);
         assert!(codes.is_empty(), "should reject 19xx date");
     }
 
@@ -331,31 +325,36 @@ mod tests {
 
     #[test]
     fn rejects_dollar_amount() {
-        let codes = extract_codes("OTP: $123456");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP: $123456", &cfg);
         assert!(codes.is_empty(), "should reject dollar amount");
     }
 
     #[test]
     fn rejects_euro_amount() {
-        let codes = extract_codes("Passcode: €1234");
+        let cfg = test_cfg();
+        let codes = extract_codes("Passcode: €1234", &cfg);
         assert!(codes.is_empty(), "should reject euro amount");
     }
 
     #[test]
     fn rejects_pound_amount() {
-        let codes = extract_codes("Your security code: £5678");
+        let cfg = test_cfg();
+        let codes = extract_codes("Your security code: £5678", &cfg);
         assert!(codes.is_empty(), "should reject pound amount");
     }
 
     #[test]
     fn rejects_yen_amount() {
-        let codes = extract_codes("Verification code: ¥9999");
+        let cfg = test_cfg();
+        let codes = extract_codes("Verification code: ¥9999", &cfg);
         assert!(codes.is_empty(), "should reject yen amount");
     }
 
     #[test]
     fn rejects_usd_prefix() {
-        let codes = extract_codes("OTP: USD 1234");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP: USD 1234", &cfg);
         assert!(codes.is_empty(), "should reject USD-prefixed number");
     }
 
@@ -363,37 +362,43 @@ mod tests {
 
     #[test]
     fn rejects_transaction_id() {
-        let codes = extract_codes("OTP: Your transaction ID is 12345678");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP: Your transaction ID is 12345678", &cfg);
         assert!(codes.is_empty(), "should reject transaction ID");
     }
 
     #[test]
     fn rejects_reference_id() {
-        let codes = extract_codes("Security code: Reference 123456");
+        let cfg = test_cfg();
+        let codes = extract_codes("Security code: Reference 123456", &cfg);
         assert!(codes.is_empty(), "should reject reference number");
     }
 
     #[test]
     fn rejects_account_number() {
-        let codes = extract_codes("Login code: Account 78901234");
+        let cfg = test_cfg();
+        let codes = extract_codes("Login code: Account 78901234", &cfg);
         assert!(codes.is_empty(), "should reject account number");
     }
 
     #[test]
     fn rejects_order_id() {
-        let codes = extract_codes("Passcode: Order 1234");
+        let cfg = test_cfg();
+        let codes = extract_codes("Passcode: Order 1234", &cfg);
         assert!(codes.is_empty(), "should reject order number");
     }
 
     #[test]
     fn rejects_tracking_number() {
-        let codes = extract_codes("OTP: tracking 999999");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP: tracking 999999", &cfg);
         assert!(codes.is_empty(), "should reject tracking number");
     }
 
     #[test]
     fn rejects_confirmation_number() {
-        let codes = extract_codes("Verification code: confirmation 567890");
+        let cfg = test_cfg();
+        let codes = extract_codes("Verification code: confirmation 567890", &cfg);
         assert!(codes.is_empty(), "should reject confirmation number");
     }
 
@@ -401,26 +406,30 @@ mod tests {
 
     #[test]
     fn empty_text() {
-        let codes = extract_codes("");
+        let cfg = test_cfg();
+        let codes = extract_codes("", &cfg);
         assert_eq!(codes, vec![]);
     }
 
     #[test]
     fn text_with_only_keyword_no_digits() {
-        let codes = extract_codes("Your OTP is on its way");
+        let cfg = test_cfg();
+        let codes = extract_codes("Your OTP is on its way", &cfg);
         assert_eq!(codes, vec![]);
     }
 
     #[test]
     fn keyword_in_weird_casing() {
-        let codes = extract_codes("your OTP: 123456");
+        let cfg = test_cfg();
+        let codes = extract_codes("your OTP: 123456", &cfg);
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "123456");
     }
 
     #[test]
     fn code_at_end_of_text() {
-        let codes = extract_codes("OTP 1234");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP 1234", &cfg);
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "1234");
     }
@@ -429,41 +438,47 @@ mod tests {
 
     #[test]
     fn emoji_before_otp_no_panic() {
-        let codes = extract_codes("😀😀😀😀😀😀😀 OTP 1234");
+        let cfg = test_cfg();
+        let codes = extract_codes("😀😀😀😀😀😀😀 OTP 1234", &cfg);
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "1234");
     }
 
     #[test]
     fn emoji_after_otp_no_panic() {
-        let codes = extract_codes("OTP: 123456 😊😊😊😊😊😊");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP: 123456 😊😊😊😊😊😊", &cfg);
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "123456");
     }
 
     #[test]
     fn turkish_i_lowercase_no_panic() {
-        let codes = extract_codes("aaaaaaaaaaaaaaaİ123456 otp");
+        let cfg = test_cfg();
+        let codes = extract_codes("aaaaaaaaaaaaaaaİ123456 otp", &cfg);
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "123456");
     }
 
     #[test]
     fn kelvin_sign_before_code_no_panic() {
-        let codes = extract_codes("KKKKKKKKKKKKKKKK OTP 1234");
+        let cfg = test_cfg();
+        let codes = extract_codes("KKKKKKKKKKKKKKKK OTP 1234", &cfg);
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].code, "1234");
     }
 
     #[test]
     fn invoice_near_code_rejected() {
-        let codes = extract_codes("OTP: invoice 123456");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP: invoice 123456", &cfg);
         assert!(codes.is_empty());
     }
 
     #[test]
     fn payment_near_code_rejected() {
-        let codes = extract_codes("OTP: payment 7890");
+        let cfg = test_cfg();
+        let codes = extract_codes("OTP: payment 7890", &cfg);
         assert!(codes.is_empty());
     }
 }

@@ -3,6 +3,7 @@
 //! OTP matching engine — extraction, domain binding, freshness, dedup, fail-closed.
 //! Mirrors TLA+ MergeAndMatch, Classify, FailClosed, UniqueOk.
 
+use crate::config::Config;
 use crate::error::OtpError;
 use crate::extract::extract_codes;
 use crate::registry::DomainRegistry;
@@ -19,6 +20,7 @@ pub fn retrieve(
     registry: &DomainRegistry,
     req: &OtpRequest,
     msgs: &[RawMessage],
+    cfg: &Config,
 ) -> RetrievalOutcome {
     let aliases = match registry.lookup(&req.domain) {
         Some(a) => a,
@@ -44,7 +46,7 @@ pub fn retrieve(
         }
         any_domain_match = true;
 
-        for extracted in extract_codes(&msg.body) {
+        for extracted in extract_codes(&msg.body, cfg) {
             let age = now.saturating_sub(msg.received_at) as u64;
             if age <= req.max_age_seconds {
                 if fresh_codes.insert(extracted.code.clone()) {
@@ -114,12 +116,20 @@ fn current_epoch() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
     use crate::registry::DomainRegistry;
     use crate::types::{OtpRequest, RawMessage, Source};
 
-    fn test_registry() -> DomainRegistry {
-        DomainRegistry::load(r#"{"domains":{"example.com":["Example Inc","example.com"]}}"#)
-            .unwrap_or_else(|e| panic!("{e}"))
+    fn test_cfg() -> Config {
+        Config::default()
+    }
+
+    fn test_registry(cfg: &Config) -> DomainRegistry {
+        DomainRegistry::load(
+            r#"{"domains":{"example.com":["Example Inc","example.com"]}}"#,
+            cfg,
+        )
+        .unwrap_or_else(|e| panic!("{e}"))
     }
 
     fn test_request(max_age: u64) -> OtpRequest {
@@ -149,10 +159,11 @@ mod tests {
 
     #[test]
     fn unique_match_returns_ok() {
-        let reg = test_registry();
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
         let req = test_request(300);
         let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP is 123456", 5)];
-        let outcome = retrieve(&reg, &req, &msgs);
+        let outcome = retrieve(&reg, &req, &msgs, &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("123456"));
         assert_eq!(outcome.source, Some(Source::Sms));
@@ -161,7 +172,8 @@ mod tests {
 
     #[test]
     fn unique_match_from_email_sender() {
-        let reg = test_registry();
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
         let req = test_request(300);
         let msgs = vec![msg(
             Source::Mail,
@@ -169,7 +181,7 @@ mod tests {
             "Verification code: 888888",
             10,
         )];
-        let outcome = retrieve(&reg, &req, &msgs);
+        let outcome = retrieve(&reg, &req, &msgs, &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("888888"));
         assert_eq!(outcome.source, Some(Source::Mail));
@@ -179,9 +191,10 @@ mod tests {
 
     #[test]
     fn no_messages_returns_no_matching_otp() {
-        let reg = test_registry();
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
         let req = test_request(300);
-        let outcome = retrieve(&reg, &req, &[]);
+        let outcome = retrieve(&reg, &req, &[], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
         assert!(outcome.code.is_none());
@@ -189,17 +202,19 @@ mod tests {
 
     #[test]
     fn sender_outside_registry_returns_no_matching_otp() {
-        let reg = test_registry();
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
         let req = test_request(300);
         let msgs = vec![msg(Source::Sms, "Unknown Bank", "Your OTP is 123456", 5)];
-        let outcome = retrieve(&reg, &req, &msgs);
+        let outcome = retrieve(&reg, &req, &msgs, &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
     }
 
     #[test]
     fn message_without_otp_keyword_returns_no_matching_otp() {
-        let reg = test_registry();
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
         let req = test_request(300);
         let msgs = vec![msg(
             Source::Sms,
@@ -207,7 +222,7 @@ mod tests {
             "Hello, here is 123456 for you",
             5,
         )];
-        let outcome = retrieve(&reg, &req, &msgs);
+        let outcome = retrieve(&reg, &req, &msgs, &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
     }
@@ -216,7 +231,8 @@ mod tests {
 
     #[test]
     fn two_distinct_codes_returns_ambiguous() {
-        let reg = test_registry();
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
         let req = test_request(300);
         let msgs = vec![msg(
             Source::Sms,
@@ -224,14 +240,15 @@ mod tests {
             "OTP: 123456 and also 654321",
             5,
         )];
-        let outcome = retrieve(&reg, &req, &msgs);
+        let outcome = retrieve(&reg, &req, &msgs, &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "ambiguous_otp");
     }
 
     #[test]
     fn two_messages_different_codes_returns_ambiguous() {
-        let reg = test_registry();
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
         let req = test_request(300);
         let msgs = vec![
             msg(Source::Sms, "Example Inc", "OTP: 111111", 5),
@@ -242,7 +259,7 @@ mod tests {
                 5,
             ),
         ];
-        let outcome = retrieve(&reg, &req, &msgs);
+        let outcome = retrieve(&reg, &req, &msgs, &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "ambiguous_otp");
     }
@@ -251,11 +268,11 @@ mod tests {
 
     #[test]
     fn only_expired_returns_otp_expired() {
-        let reg = test_registry();
-        // max_age = 10; message is 30 seconds old
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
         let req = test_request(10);
         let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP: 123456", 30)];
-        let outcome = retrieve(&reg, &req, &msgs);
+        let outcome = retrieve(&reg, &req, &msgs, &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "otp_expired");
     }
@@ -264,7 +281,8 @@ mod tests {
 
     #[test]
     fn domain_not_in_registry_returns_domain_not_configured() {
-        let reg = test_registry();
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
         let req = OtpRequest {
             action: "get_otp".into(),
             domain: "unknown.com".into(),
@@ -273,7 +291,7 @@ mod tests {
             delivery_hint: None,
         };
         let msgs = vec![msg(Source::Sms, "Someone", "OTP: 123456", 5)];
-        let outcome = retrieve(&reg, &req, &msgs);
+        let outcome = retrieve(&reg, &req, &msgs, &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "domain_not_configured");
     }
@@ -282,13 +300,14 @@ mod tests {
 
     #[test]
     fn duplicate_code_from_multiple_messages_returns_one() {
-        let reg = test_registry();
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
         let req = test_request(300);
         let msgs = vec![
             msg(Source::Sms, "Example Inc", "OTP: 123456", 2),
             msg(Source::Mail, "no-reply@example.com", "OTP: 123456", 4),
         ];
-        let outcome = retrieve(&reg, &req, &msgs);
+        let outcome = retrieve(&reg, &req, &msgs, &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("123456"));
     }
@@ -297,13 +316,14 @@ mod tests {
 
     #[test]
     fn fresh_beats_expired_when_both_present() {
-        let reg = test_registry();
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
         let req = test_request(10);
         let msgs = vec![
             msg(Source::Sms, "Example Inc", "OTP: 999999", 60),
             msg(Source::Mail, "no-reply@example.com", "OTP: 444444", 5),
         ];
-        let outcome = retrieve(&reg, &req, &msgs);
+        let outcome = retrieve(&reg, &req, &msgs, &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("444444"));
     }
@@ -312,7 +332,8 @@ mod tests {
 
     #[test]
     fn subdomain_sender_matches_alias() {
-        let reg = test_registry();
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
         let req = test_request(300);
         let msgs = vec![msg(
             Source::Mail,
@@ -320,7 +341,7 @@ mod tests {
             "Security code: 777777",
             3,
         )];
-        let outcome = retrieve(&reg, &req, &msgs);
+        let outcome = retrieve(&reg, &req, &msgs, &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("777777"));
     }

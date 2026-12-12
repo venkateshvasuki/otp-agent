@@ -4,11 +4,7 @@
 
 use std::collections::HashMap;
 
-/// Words that are too generic to serve as domain aliases.
-const BROAD_ALIASES: &[&str] = &[
-    "code", "login", "verify", "otp", "password", "pin", "auth", "signin", "signup", "register",
-    "secure", "security", "confirm", "account", "access", "unlock", "reset",
-];
+use crate::config::Config;
 
 /// Errors that can occur while loading the domain registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +63,7 @@ impl DomainRegistry {
     /// hostnames and values are arrays of alias strings.  Hostnames are
     /// normalized (lowercase, trailing dot and port stripped) on load.
     /// Broad aliases such as "code" or "login" are rejected.
-    pub fn load(json: &str) -> Result<Self, RegistryError> {
+    pub fn load(json: &str, cfg: &Config) -> Result<Self, RegistryError> {
         let parsed: serde_json::Value =
             serde_json::from_str(json).map_err(|e| RegistryError::InvalidJson(e.to_string()))?;
 
@@ -104,7 +100,7 @@ impl DomainRegistry {
 
                 let alias_lower = alias_trimmed.to_lowercase();
 
-                if BROAD_ALIASES.contains(&alias_lower.as_str()) {
+                if cfg.broad_aliases.iter().any(|a| a == &alias_lower) {
                     return Err(RegistryError::BroadAliasRejected(alias_trimmed.to_string()));
                 }
 
@@ -184,6 +180,10 @@ impl DomainRegistry {
 mod tests {
     use super::*;
 
+    fn test_cfg() -> Config {
+        Config::default()
+    }
+
     // -- normalize_host ---------------------------------------------------
 
     #[test]
@@ -210,13 +210,14 @@ mod tests {
 
     #[test]
     fn load_valid_registry() {
+        let cfg = test_cfg();
         let json = r#"{
             "domains": {
                 "accounts.example.com": ["Example", "example.com"],
                 "login.example.org": ["Example Org", "example.org"]
             }
         }"#;
-        let reg = DomainRegistry::load(json).unwrap();
+        let reg = DomainRegistry::load(json, &cfg).unwrap();
         assert_eq!(
             reg.lookup("accounts.example.com").unwrap(),
             &["example".to_string(), "example.com".to_string()]
@@ -229,73 +230,84 @@ mod tests {
 
     #[test]
     fn load_rejects_broad_alias_code() {
+        let cfg = test_cfg();
         let json = r#"{"domains":{"x.com":["code"]}}"#;
-        let err = DomainRegistry::load(json).unwrap_err();
+        let err = DomainRegistry::load(json, &cfg).unwrap_err();
         assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
     }
 
     #[test]
     fn load_rejects_broad_alias_login() {
+        let cfg = test_cfg();
         let json = r#"{"domains":{"x.com":["login"]}}"#;
-        let err = DomainRegistry::load(json).unwrap_err();
+        let err = DomainRegistry::load(json, &cfg).unwrap_err();
         assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
     }
 
     #[test]
     fn load_rejects_broad_alias_verify() {
+        let cfg = test_cfg();
         let json = r#"{"domains":{"x.com":["verify"]}}"#;
-        let err = DomainRegistry::load(json).unwrap_err();
+        let err = DomainRegistry::load(json, &cfg).unwrap_err();
         assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
     }
 
     #[test]
     fn load_rejects_missing_domains_key() {
+        let cfg = test_cfg();
         let json = r#"{}"#;
-        assert!(DomainRegistry::load(json).is_err());
+        assert!(DomainRegistry::load(json, &cfg).is_err());
     }
 
     #[test]
     fn load_rejects_aliases_not_array() {
+        let cfg = test_cfg();
         let json = r#"{"domains":{"x.com":"not-an-array"}}"#;
-        assert!(DomainRegistry::load(json).is_err());
+        assert!(DomainRegistry::load(json, &cfg).is_err());
     }
 
     #[test]
     fn load_rejects_empty_aliases() {
+        let cfg = test_cfg();
         let json = r#"{"domains":{"x.com":[]}}"#;
-        assert!(DomainRegistry::load(json).is_err());
+        assert!(DomainRegistry::load(json, &cfg).is_err());
     }
 
     #[test]
     fn load_rejects_empty_string_alias() {
+        let cfg = test_cfg();
         let json = r#"{"domains":{"x.com":[""]}}"#;
-        assert!(DomainRegistry::load(json).is_err());
+        assert!(DomainRegistry::load(json, &cfg).is_err());
     }
 
     #[test]
     fn load_rejects_whitespace_alias() {
+        let cfg = test_cfg();
         let json = r#"{"domains":{"x.com":[" "]}}"#;
-        assert!(DomainRegistry::load(json).is_err());
+        assert!(DomainRegistry::load(json, &cfg).is_err());
     }
 
     #[test]
     fn load_rejects_invalid_json() {
-        assert!(DomainRegistry::load("not json").is_err());
+        let cfg = test_cfg();
+        assert!(DomainRegistry::load("not json", &cfg).is_err());
     }
 
     // -- lookup -----------------------------------------------------------
 
     #[test]
     fn lookup_exact_match() {
+        let cfg = test_cfg();
         let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
-        let reg = DomainRegistry::load(json).unwrap();
+        let reg = DomainRegistry::load(json, &cfg).unwrap();
         assert!(reg.lookup("accounts.example.com").is_some());
     }
 
     #[test]
     fn lookup_normalized_match() {
+        let cfg = test_cfg();
         let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
-        let reg = DomainRegistry::load(json).unwrap();
+        let reg = DomainRegistry::load(json, &cfg).unwrap();
         // Case, port, trailing dot — all normalized away
         assert!(reg.lookup("ACCOUNTS.EXAMPLE.COM:443.").is_some());
         assert!(reg.lookup("accounts.example.com.:80").is_some());
@@ -303,15 +315,17 @@ mod tests {
 
     #[test]
     fn lookup_unknown_domain() {
+        let cfg = test_cfg();
         let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
-        let reg = DomainRegistry::load(json).unwrap();
+        let reg = DomainRegistry::load(json, &cfg).unwrap();
         assert!(reg.lookup("other.com").is_none());
     }
 
     #[test]
     fn lookup_empty_domain() {
+        let cfg = test_cfg();
         let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
-        let reg = DomainRegistry::load(json).unwrap();
+        let reg = DomainRegistry::load(json, &cfg).unwrap();
         assert!(reg.lookup("").is_none());
     }
 

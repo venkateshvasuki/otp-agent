@@ -1,0 +1,62 @@
+# OTP Agent default configuration — committed to the repo.
+# Override any field by placing a ~/.config/otp-agent/config.toml
+# with only the keys you want to change.
+
+otp_keywords = [
+    "otp",
+    "verification code",
+    "security code",
+    "login code",
+    "authentication code",
+    "one-time password",
+    "passcode",
+]
+
+non_otp_terms = [
+    "transaction",
+    "reference",
+    "account",
+    "order",
+    "tracking",
+    "confirmation",
+    "invoice",
+    "payment",
+]
+
+currency_symbols = ["$", "€", "£", "¥"]
+
+currency_codes = ["usd", "eur", "gbp"]
+
+context_window_bytes = 20
+
+broad_aliases = [
+    "code",
+    "login",
+    "verify",
+    "otp",
+    "password",
+    "pin",
+    "auth",
+    "signin",
+    "signup",
+    "register",
+    "secure",
+    "security",
+    "confirm",
+    "account",
+    "access",
+    "unlock",
+    "reset",
+]
+
+messages_limit = 50
+
+# Seconds-vs-nanoseconds magnitude threshold: 10e9 = ten seconds in nanoseconds
+ns_threshold = 10_000_000_000
+
+# Maximum frame size in bytes: 1 MiB
+max_frame_size = 1_048_576
+
+default_db_path = "~/Library/Messages/chat.db"
+
+default_registry_path = "~/.config/otp-agent/domains.json"
