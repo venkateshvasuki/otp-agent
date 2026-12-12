@@ -11,9 +11,12 @@ use otp_core::error::OtpError;
 /// Maximum frame size in bytes: 1 MiB.
 pub const MAX_FRAME_SIZE: u32 = 1_048_576;
 
-/// Read a length-prefixed JSON frame from a reader.
+/// Read a length-prefixed JSON frame from a reader, enforcing `max_frame_size`.
 /// Returns `Ok(None)` on clean EOF (zero bytes read for the length prefix).
-pub fn read_frame<R: Read>(reader: &mut R) -> Result<Option<String>, OtpError> {
+pub fn read_frame<R: Read>(
+    reader: &mut R,
+    max_frame_size: u32,
+) -> Result<Option<String>, OtpError> {
     let mut len_buf = [0u8; 4];
     let mut total = 0;
     while total < 4 {
@@ -27,7 +30,7 @@ pub fn read_frame<R: Read>(reader: &mut R) -> Result<Option<String>, OtpError> {
     }
 
     let len = u32::from_le_bytes(len_buf);
-    if len > MAX_FRAME_SIZE {
+    if len > max_frame_size {
         return Err(OtpError::InvalidRequest);
     }
 
@@ -41,10 +44,14 @@ pub fn read_frame<R: Read>(reader: &mut R) -> Result<Option<String>, OtpError> {
         .map_err(|_| OtpError::InvalidRequest)
 }
 
-/// Write a length-prefixed JSON frame to a writer.
-pub fn write_frame<W: Write>(writer: &mut W, json: &str) -> Result<(), OtpError> {
+/// Write a length-prefixed JSON frame to a writer, enforcing `max_frame_size`.
+pub fn write_frame<W: Write>(
+    writer: &mut W,
+    json: &str,
+    max_frame_size: u32,
+) -> Result<(), OtpError> {
     let bytes = json.as_bytes();
-    if bytes.len() > MAX_FRAME_SIZE as usize {
+    if bytes.len() > max_frame_size as usize {
         return Err(OtpError::InvalidRequest);
     }
 
@@ -60,14 +67,14 @@ pub fn write_frame<W: Write>(writer: &mut W, json: &str) -> Result<(), OtpError>
     Ok(())
 }
 
-/// Read one message from stdin.
+/// Read one message from stdin, using `MAX_FRAME_SIZE`.
 pub fn read_message() -> Result<Option<String>, OtpError> {
     let stdin = io::stdin();
-    read_frame(&mut stdin.lock())
+    read_frame(&mut stdin.lock(), MAX_FRAME_SIZE)
 }
 
-/// Write one message to stdout.
+/// Write one message to stdout, using `MAX_FRAME_SIZE`.
 pub fn write_message(json: &str) -> Result<(), OtpError> {
     let stdout = io::stdout();
-    write_frame(&mut stdout.lock(), json)
+    write_frame(&mut stdout.lock(), json, MAX_FRAME_SIZE)
 }

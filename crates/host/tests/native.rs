@@ -1,7 +1,7 @@
 use std::io::{self, Read, Write};
 
 use otp_host::native::{self, ERROR_RESPONSE_JSON};
-use otp_host::protocol::{self, read_frame};
+use otp_host::protocol::{self, read_frame, MAX_FRAME_SIZE};
 
 /// Reader that returns a partial length prefix then EOF.
 struct PartialPrefixReader {
@@ -31,11 +31,11 @@ fn frame_error_writes_error_response() {
     };
     let mut writer = Vec::new();
 
-    native::serve(&mut reader, &mut writer);
+    native::serve(&mut reader, &mut writer, MAX_FRAME_SIZE);
 
     // Exactly one frame: the error response.
     let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor)
+    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
         .expect("should read a frame")
         .expect("frame should be Some");
     assert_eq!(frame, ERROR_RESPONSE_JSON);
@@ -69,7 +69,7 @@ impl Write for FailingWriter {
 fn write_failure_exits_cleanly() {
     // Valid frame in; echo write fails → loop exits without panic.
     let mut frame_buf = Vec::new();
-    protocol::write_frame(&mut frame_buf, r#"{"ping":true}"#).unwrap();
+    protocol::write_frame(&mut frame_buf, r#"{"ping":true}"#, MAX_FRAME_SIZE).unwrap();
     // The frame body triggers a write, which fails → serve breaks.
     let mut reader = io::Cursor::new(frame_buf);
     // But wait — serve first reads and then writes. Construct a reader
@@ -78,5 +78,5 @@ fn write_failure_exits_cleanly() {
     let mut writer = FailingWriter;
 
     // Must not panic.
-    native::serve(&mut reader, &mut writer);
+    native::serve(&mut reader, &mut writer, MAX_FRAME_SIZE);
 }

@@ -7,7 +7,7 @@ use otp_host::protocol::{self, MAX_FRAME_SIZE};
 #[allow(clippy::unwrap_used)]
 fn encode_frame(json: &str) -> Vec<u8> {
     let mut buf = Vec::new();
-    protocol::write_frame(&mut buf, json).unwrap();
+    protocol::write_frame(&mut buf, json, MAX_FRAME_SIZE).unwrap();
     buf
 }
 
@@ -22,7 +22,7 @@ fn round_trips() {
     for input in cases {
         let encoded = encode_frame(input);
         let mut cursor = Cursor::new(&encoded[..]);
-        let decoded = protocol::read_frame(&mut cursor).unwrap();
+        let decoded = protocol::read_frame(&mut cursor, MAX_FRAME_SIZE).unwrap();
         assert_eq!(
             decoded,
             Some(input.to_string()),
@@ -35,13 +35,13 @@ fn round_trips() {
 fn literal_bytes_little_endian() {
     // "{}" → 2 bytes → LE [0x02, 0x00, 0x00, 0x00, b'{', b'}']
     let mut write_buf = Vec::new();
-    protocol::write_frame(&mut write_buf, "{}").unwrap();
+    protocol::write_frame(&mut write_buf, "{}", MAX_FRAME_SIZE).unwrap();
     assert_eq!(write_buf, [0x02, 0x00, 0x00, 0x00, b'{', b'}']);
 
     // read_frame accepts the same literal bytes.
     let read_buf = [0x02, 0x00, 0x00, 0x00, b'{', b'}'];
     let mut cursor = Cursor::new(&read_buf[..]);
-    let decoded = protocol::read_frame(&mut cursor).unwrap();
+    let decoded = protocol::read_frame(&mut cursor, MAX_FRAME_SIZE).unwrap();
     assert_eq!(decoded, Some("{}".to_string()));
 }
 
@@ -52,7 +52,7 @@ fn truncated_frame_missing_body_bytes() {
     buf.extend_from_slice(&1024u32.to_le_bytes());
     buf.extend_from_slice(b"only ten");
     let mut cursor = Cursor::new(&buf[..]);
-    let result = protocol::read_frame(&mut cursor);
+    let result = protocol::read_frame(&mut cursor, MAX_FRAME_SIZE);
     assert!(matches!(result, Err(OtpError::InvalidRequest)));
 }
 
@@ -61,7 +61,7 @@ fn zero_length_frame_returns_empty() {
     let mut buf = Vec::new();
     buf.extend_from_slice(&0u32.to_le_bytes());
     let mut cursor = Cursor::new(&buf[..]);
-    let decoded = protocol::read_frame(&mut cursor).unwrap();
+    let decoded = protocol::read_frame(&mut cursor, MAX_FRAME_SIZE).unwrap();
     assert_eq!(decoded, Some(String::new()));
 }
 
@@ -71,7 +71,7 @@ fn overlong_frame_rejected() {
     let mut buf = Vec::new();
     buf.extend_from_slice(&(MAX_FRAME_SIZE + 1).to_le_bytes());
     let mut cursor = Cursor::new(&buf[..]);
-    let result = protocol::read_frame(&mut cursor);
+    let result = protocol::read_frame(&mut cursor, MAX_FRAME_SIZE);
     assert!(matches!(result, Err(OtpError::InvalidRequest)));
 }
 
@@ -81,7 +81,7 @@ fn frame_at_max_size_boundary_accepted() {
     let payload = "x".repeat(MAX_FRAME_SIZE as usize);
     let encoded = encode_frame(&payload);
     let mut cursor = Cursor::new(&encoded[..]);
-    let decoded = protocol::read_frame(&mut cursor).unwrap();
+    let decoded = protocol::read_frame(&mut cursor, MAX_FRAME_SIZE).unwrap();
     assert_eq!(decoded, Some(payload));
 }
 
@@ -92,7 +92,7 @@ fn non_utf8_payload_rejected() {
     buf.extend_from_slice(&(invalid.len() as u32).to_le_bytes());
     buf.extend_from_slice(&invalid);
     let mut cursor = Cursor::new(&buf[..]);
-    let result = protocol::read_frame(&mut cursor);
+    let result = protocol::read_frame(&mut cursor, MAX_FRAME_SIZE);
     assert!(matches!(result, Err(OtpError::InvalidRequest)));
 }
 
@@ -100,7 +100,7 @@ fn non_utf8_payload_rejected() {
 fn eof_on_length_prefix_returns_none() {
     let buf: [u8; 0] = [];
     let mut cursor = Cursor::new(&buf[..]);
-    let decoded = protocol::read_frame(&mut cursor).unwrap();
+    let decoded = protocol::read_frame(&mut cursor, MAX_FRAME_SIZE).unwrap();
     assert_eq!(decoded, None);
 }
 
@@ -109,7 +109,7 @@ fn partial_length_prefix_returns_error() {
     // Only 2 of 4 length bytes — EOF mid-prefix.
     let buf = [0x01u8, 0x00];
     let mut cursor = Cursor::new(&buf[..]);
-    let result = protocol::read_frame(&mut cursor);
+    let result = protocol::read_frame(&mut cursor, MAX_FRAME_SIZE);
     assert!(matches!(result, Err(OtpError::InvalidRequest)));
 }
 
@@ -117,7 +117,7 @@ fn partial_length_prefix_returns_error() {
 fn write_frame_rejects_overlong_json() {
     let payload = "x".repeat((MAX_FRAME_SIZE + 1) as usize);
     let mut buf = Vec::new();
-    let result = protocol::write_frame(&mut buf, &payload);
+    let result = protocol::write_frame(&mut buf, &payload, MAX_FRAME_SIZE);
     assert!(matches!(result, Err(OtpError::InvalidRequest)));
     assert!(buf.is_empty());
 }
@@ -131,17 +131,17 @@ fn multiple_frames_read_sequentially() {
     ];
     let mut buf = Vec::new();
     for msg in &msgs {
-        protocol::write_frame(&mut buf, msg).unwrap();
+        protocol::write_frame(&mut buf, msg, MAX_FRAME_SIZE).unwrap();
     }
 
     let mut cursor = Cursor::new(&buf[..]);
     for expected in &msgs {
-        let decoded = protocol::read_frame(&mut cursor)
+        let decoded = protocol::read_frame(&mut cursor, MAX_FRAME_SIZE)
             .unwrap()
             .expect("unexpected EOF");
         assert_eq!(decoded, *expected);
     }
-    let drained = protocol::read_frame(&mut cursor).unwrap();
+    let drained = protocol::read_frame(&mut cursor, MAX_FRAME_SIZE).unwrap();
     assert_eq!(drained, None);
 }
 
@@ -197,7 +197,7 @@ fn read_frame_retries_on_interrupted() {
     let frame = encode_frame(r#"{"ok":true}"#);
     // 3 interrupts in the length-prefix loop, then data.
     let mut reader = InterruptedReader::new(&frame, 3);
-    let decoded = protocol::read_frame(&mut reader).unwrap();
+    let decoded = protocol::read_frame(&mut reader, MAX_FRAME_SIZE).unwrap();
     assert_eq!(decoded, Some(r#"{"ok":true}"#.to_string()));
 }
 
@@ -207,6 +207,6 @@ fn read_frame_non_interrupted_io_error_is_fatal() {
     // 2 interrupts, then a non-Interrupted IO error.
     let mut reader =
         InterruptedReader::new(&frame, 2).with_fail_after(io::ErrorKind::PermissionDenied);
-    let result = protocol::read_frame(&mut reader);
+    let result = protocol::read_frame(&mut reader, MAX_FRAME_SIZE);
     assert!(matches!(result, Err(OtpError::InvalidRequest)));
 }

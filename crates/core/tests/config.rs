@@ -1,4 +1,4 @@
-use otp_core::config::Config;
+use otp_core::config::{Config, ConfigError};
 
 #[test]
 fn committed_defaults_load() {
@@ -20,7 +20,6 @@ fn committed_defaults_load() {
 fn user_override_toml_changes_value() {
     let fake_home = std::env::temp_dir().join("otp-test-override");
     let _ = std::fs::remove_dir_all(&fake_home);
-    // Use a sequential suffix to avoid HOME races with other tests.
     let user_config = fake_home
         .join(".config")
         .join("otp-agent")
@@ -34,17 +33,7 @@ otp_keywords = ["otp", "code"]
 "#;
     std::fs::write(&user_config, user_toml).unwrap();
 
-    // Set HOME before each load; restore after.
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", &fake_home);
-    let result = Config::load();
-    if let Some(h) = old_home {
-        std::env::set_var("HOME", h);
-    } else {
-        std::env::remove_var("HOME");
-    }
-
-    let cfg = result.unwrap();
+    let cfg = Config::load_with_home(&fake_home.to_string_lossy()).unwrap();
     assert_eq!(cfg.messages_limit, 200);
     assert_eq!(cfg.context_window_bytes, 40);
     assert_eq!(cfg.otp_keywords, vec!["otp", "code"]);
@@ -55,7 +44,7 @@ otp_keywords = ["otp", "code"]
 
 #[test]
 fn malformed_config_fails_closed() {
-    let fake_home = std::env::temp_dir().join("otp-test-malformed2");
+    let fake_home = std::env::temp_dir().join("otp-test-malformed");
     let _ = std::fs::remove_dir_all(&fake_home);
 
     let user_config = fake_home
@@ -67,36 +56,22 @@ fn malformed_config_fails_closed() {
     let malformed = "not valid toml [][[}";
     std::fs::write(&user_config, malformed).unwrap();
 
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", &fake_home);
-    let result = Config::load();
-    if let Some(h) = old_home {
-        std::env::set_var("HOME", h);
-    } else {
-        std::env::remove_var("HOME");
-    }
-
-    assert!(result.is_err(), "malformed config must return an error");
+    let result = Config::load_with_home(&fake_home.to_string_lossy());
+    assert!(
+        matches!(result, Err(ConfigError::Malformed(_))),
+        "malformed config must return ConfigError::Malformed"
+    );
 
     let _ = std::fs::remove_dir_all(&fake_home);
 }
 
 #[test]
 fn missing_user_config_loads_defaults() {
-    let fake_home = std::env::temp_dir().join("otp-test-no-user2");
+    let fake_home = std::env::temp_dir().join("otp-test-no-user");
     let _ = std::fs::remove_dir_all(&fake_home);
     std::fs::create_dir_all(&fake_home).unwrap();
 
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", &fake_home);
-    let result = Config::load();
-    if let Some(h) = old_home {
-        std::env::set_var("HOME", h);
-    } else {
-        std::env::remove_var("HOME");
-    }
-
-    let cfg = result.unwrap();
+    let cfg = Config::load_with_home(&fake_home.to_string_lossy()).unwrap();
     assert_eq!(cfg.messages_limit, 50);
     assert_eq!(cfg.context_window_bytes, 20);
 

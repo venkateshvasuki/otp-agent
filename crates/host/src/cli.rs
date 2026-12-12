@@ -13,12 +13,6 @@ use otp_core::types::{OtpRequest, RetrievalOutcome};
 use otp_readers::messages;
 use std::io;
 
-/// Default path to the Messages chat.db.
-const DEFAULT_DB_PATH: &str = "~/Library/Messages/chat.db";
-
-/// Default path to the domain registry JSON file.
-const DEFAULT_REGISTRY_PATH: &str = "~/.config/otp-agent/domains.json";
-
 /// CLI entry point for `otp-host`.
 #[derive(Debug, Parser)]
 #[command(name = "otp-host", version, about = "Local-first OTP retrieval agent")]
@@ -49,13 +43,13 @@ pub struct GetArgs {
     #[arg(long, value_name = "SECONDS", default_value = "180")]
     pub max_age_seconds: u64,
 
-    /// Path to chat.db.
-    #[arg(long, value_name = "PATH", default_value = DEFAULT_DB_PATH)]
-    pub db_path: String,
+    /// Path to chat.db (defaults to the config value or ~/Library/Messages/chat.db).
+    #[arg(long, value_name = "PATH")]
+    pub db_path: Option<String>,
 
-    /// Path to the domain registry JSON file.
-    #[arg(long, value_name = "PATH", default_value = DEFAULT_REGISTRY_PATH)]
-    pub registry: String,
+    /// Path to the domain registry JSON file (defaults to the config value or ~/.config/otp-agent/domains.json).
+    #[arg(long, value_name = "PATH")]
+    pub registry: Option<String>,
 
     /// Enable debug output on stderr (code is never printed).
     #[arg(long, default_value_t = false)]
@@ -73,25 +67,24 @@ fn failure(err: OtpError) -> RetrievalOutcome {
 }
 
 /// Execute the `get` command: load registry, query source, run engine, return outcome.
-pub fn execute_get(args: &GetArgs) -> RetrievalOutcome {
+pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
     if args.source != "messages" {
         return failure(OtpError::InvalidRequest);
     }
 
-    let cfg = match Config::load() {
-        Ok(c) => c,
-        Err(_) => return failure(OtpError::InvalidRequest),
-    };
+    let db_path = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
+    let registry_path = expand_path(
+        args.registry
+            .as_deref()
+            .unwrap_or(&cfg.default_registry_path),
+    );
 
-    let db_path = expand_path(&args.db_path);
-    let registry_path = expand_path(&args.registry);
-
-    let registry = match load_registry_file(&registry_path, &cfg) {
+    let registry = match load_registry_file(&registry_path, cfg) {
         Ok(r) => r,
         Err(e) => return failure(e),
     };
 
-    let msgs = match messages::query_messages(&db_path, args.max_age_seconds, &cfg) {
+    let msgs = match messages::query_messages(&db_path, args.max_age_seconds, cfg) {
         Ok(v) => v,
         Err(e) => return failure(e),
     };
@@ -104,7 +97,7 @@ pub fn execute_get(args: &GetArgs) -> RetrievalOutcome {
         delivery_hint: None,
     };
 
-    engine::retrieve(&registry, &req, &msgs, &cfg)
+    engine::retrieve(&registry, &req, &msgs, cfg)
 }
 
 /// Read and parse the registry file, mapping IO errors to catalog strings.

@@ -9,6 +9,7 @@ const COMMITTED_CONFIG: &str = include_str!("../../../config.toml");
 
 /// Fully resolved OTP agent configuration.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
     pub otp_keywords: Vec<String>,
@@ -47,27 +48,38 @@ impl Config {
 
     /// Load config: committed defaults merged with optional user override.
     ///
-    /// Reads `~/.config/otp-agent/config.toml` when it exists and merges
+    /// Reads `$HOME/.config/otp-agent/config.toml` when it exists and merges
     /// field-by-field on top of the committed defaults.  Returns an error
     /// when the user file is present but malformed TOML.
     pub fn load() -> Result<Self, ConfigError> {
+        let home = std::env::var("HOME").unwrap_or_default();
+        Self::load_with_home(&home)
+    }
+
+    /// Load config from an explicit home directory path.
+    ///
+    /// Reads `{home}/.config/otp-agent/config.toml` when it exists.
+    pub fn load_with_home(home: &str) -> Result<Self, ConfigError> {
         let mut cfg = Self::default();
 
-        let user_path = user_config_path();
-        if let Ok(true) = std::fs::exists(&user_path) {
-            let user_toml =
-                std::fs::read_to_string(&user_path).map_err(|e| ConfigError::Io(e.to_string()))?;
-            let user_cfg: Config = toml::from_str(&user_toml)
-                .map_err(|e| ConfigError::Malformed(format!("{}: {e}", user_path)))?;
-            merge(&mut cfg, user_cfg);
+        let user_path = user_config_path_for(home);
+        match std::fs::exists(&user_path) {
+            Ok(true) => {
+                let user_toml = std::fs::read_to_string(&user_path)
+                    .map_err(|e| ConfigError::Io(e.to_string()))?;
+                let user_cfg: Config = toml::from_str(&user_toml)
+                    .map_err(|e| ConfigError::Malformed(format!("{}: {e}", user_path)))?;
+                merge(&mut cfg, user_cfg);
+            }
+            Ok(false) => {}
+            Err(e) => return Err(ConfigError::Io(e.to_string())),
         }
 
         Ok(cfg)
     }
 }
 
-fn user_config_path() -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
+fn user_config_path_for(home: &str) -> String {
     format!("{home}/.config/otp-agent/config.toml")
 }
 
