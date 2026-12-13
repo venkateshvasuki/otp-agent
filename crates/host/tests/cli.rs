@@ -5,7 +5,7 @@ use otp_host::cli::{execute_get, GetArgs};
 use serde_json::Value;
 
 fn registry_path() -> String {
-    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/domains.json").to_owned()
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/domains.toml").to_owned()
 }
 
 fn messages_db_path() -> String {

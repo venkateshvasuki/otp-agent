@@ -9,8 +9,8 @@ fn cfg() -> Config {
 
 #[test]
 fn load_fixture_registry() {
-    let json = include_str!("fixtures/domains.json");
-    let reg = DomainRegistry::load(json, &cfg()).expect("fixture domains.json must be valid");
+    let toml = include_str!("fixtures/domains.toml");
+    let reg = DomainRegistry::load(toml, &cfg()).expect("fixture domains.toml must be valid");
 
     let aliases = reg.lookup("accounts.example.com").unwrap();
     assert_eq!(aliases, &["example".to_string(), "example.com".to_string()]);
@@ -30,8 +30,8 @@ fn load_fixture_registry() {
 
 #[test]
 fn fixture_lookup_normalized() {
-    let json = include_str!("fixtures/domains.json");
-    let reg = DomainRegistry::load(json, &cfg()).unwrap();
+    let toml = include_str!("fixtures/domains.toml");
+    let reg = DomainRegistry::load(toml, &cfg()).unwrap();
 
     // Mixed case
     assert!(reg.lookup("MyBank.COM").is_some());
@@ -45,8 +45,10 @@ fn fixture_lookup_normalized() {
 
 #[test]
 fn exact_hostname_match() {
-    let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
-    let reg = DomainRegistry::load(json, &cfg()).unwrap();
+    let toml = r#"[domains]
+"accounts.example.com" = ["Example"]
+"#;
+    let reg = DomainRegistry::load(toml, &cfg()).unwrap();
     assert!(reg.lookup("accounts.example.com").is_some());
 }
 
@@ -54,22 +56,28 @@ fn exact_hostname_match() {
 
 #[test]
 fn trailing_dot_normalized() {
-    let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
-    let reg = DomainRegistry::load(json, &cfg()).unwrap();
+    let toml = r#"[domains]
+"accounts.example.com" = ["Example"]
+"#;
+    let reg = DomainRegistry::load(toml, &cfg()).unwrap();
     assert!(reg.lookup("accounts.example.com.").is_some());
 }
 
 #[test]
 fn port_normalized() {
-    let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
-    let reg = DomainRegistry::load(json, &cfg()).unwrap();
+    let toml = r#"[domains]
+"accounts.example.com" = ["Example"]
+"#;
+    let reg = DomainRegistry::load(toml, &cfg()).unwrap();
     assert!(reg.lookup("accounts.example.com:443").is_some());
 }
 
 #[test]
 fn case_normalized() {
-    let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
-    let reg = DomainRegistry::load(json, &cfg()).unwrap();
+    let toml = r#"[domains]
+"accounts.example.com" = ["Example"]
+"#;
+    let reg = DomainRegistry::load(toml, &cfg()).unwrap();
     assert!(reg.lookup("ACCOUNTS.EXAMPLE.COM").is_some());
 }
 
@@ -126,22 +134,28 @@ fn email_domain_rejects_alias_in_local_part() {
 
 #[test]
 fn load_rejects_code_alias() {
-    let json = r#"{"domains":{"x.com":["code"]}}"#;
-    let err = DomainRegistry::load(json, &cfg()).unwrap_err();
+    let toml = r#"[domains]
+"x.com" = ["code"]
+"#;
+    let err = DomainRegistry::load(toml, &cfg()).unwrap_err();
     assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
 }
 
 #[test]
 fn load_rejects_login_alias() {
-    let json = r#"{"domains":{"x.com":["login"]}}"#;
-    let err = DomainRegistry::load(json, &cfg()).unwrap_err();
+    let toml = r#"[domains]
+"x.com" = ["login"]
+"#;
+    let err = DomainRegistry::load(toml, &cfg()).unwrap_err();
     assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
 }
 
 #[test]
 fn load_rejects_verify_alias() {
-    let json = r#"{"domains":{"x.com":["verify"]}}"#;
-    let err = DomainRegistry::load(json, &cfg()).unwrap_err();
+    let toml = r#"[domains]
+"x.com" = ["verify"]
+"#;
+    let err = DomainRegistry::load(toml, &cfg()).unwrap_err();
     assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
 }
 
@@ -166,35 +180,45 @@ fn sender_does_not_contain_alias() {
 
 #[test]
 fn empty_registry_loads_and_fails_closed() {
-    let json = r#"{"domains":{}}"#;
-    let reg = DomainRegistry::load(json, &cfg()).unwrap();
+    let toml = r#"[domains]
+"#;
+    let reg = DomainRegistry::load(toml, &cfg()).unwrap();
     assert!(reg.lookup("anything.com").is_none());
 }
 
 #[test]
 fn empty_aliases_rejected() {
-    let json = r#"{"domains":{"x.com":[]}}"#;
-    let err = DomainRegistry::load(json, &cfg()).unwrap_err();
+    let toml = r#"[domains]
+"x.com" = []
+"#;
+    let err = DomainRegistry::load(toml, &cfg()).unwrap_err();
     assert!(matches!(err, RegistryError::InvalidShape(_)));
 }
 
 #[test]
 fn load_rejects_non_string_alias_in_array() {
-    let json = r#"{"domains":{"x.com":["Example", 5]}}"#;
-    let err = DomainRegistry::load(json, &cfg()).unwrap_err();
+    // TOML mixed-type arrays parse; the string cast fails at validation.
+    let toml = r#"[domains]
+"x.com" = ["Example", 5]
+"#;
+    let err = DomainRegistry::load(toml, &cfg()).unwrap_err();
     assert!(matches!(err, RegistryError::InvalidShape(_)));
 }
 
 #[test]
 fn unknown_domain_is_none() {
-    let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
-    let reg = DomainRegistry::load(json, &cfg()).unwrap();
+    let toml = r#"[domains]
+"accounts.example.com" = ["Example"]
+"#;
+    let reg = DomainRegistry::load(toml, &cfg()).unwrap();
     assert!(reg.lookup("unknown.com").is_none());
 }
 
 #[test]
 fn empty_domain_is_none() {
-    let json = r#"{"domains":{"accounts.example.com":["Example"]}}"#;
-    let reg = DomainRegistry::load(json, &cfg()).unwrap();
+    let toml = r#"[domains]
+"accounts.example.com" = ["Example"]
+"#;
+    let reg = DomainRegistry::load(toml, &cfg()).unwrap();
     assert!(reg.lookup("").is_none());
 }

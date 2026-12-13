@@ -126,7 +126,9 @@ mod tests {
 
     fn test_registry(cfg: &Config) -> DomainRegistry {
         DomainRegistry::load(
-            r#"{"domains":{"example.com":["Example Inc","example.com"]}}"#,
+            r#"[domains]
+"example.com" = ["Example Inc", "example.com"]
+"#,
             cfg,
         )
         .unwrap_or_else(|e| panic!("{e}"))

@@ -59,4 +59,4 @@ max_frame_size = 1_048_576
 
 default_db_path = "~/Library/Messages/chat.db"
 
-default_registry_path = "~/.config/otp-agent/domains.json"
+default_registry_path = "~/.config/otp-agent/domains.toml"
