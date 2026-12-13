@@ -76,3 +76,85 @@ function resolveById(root, id) {
   }
   return root.querySelector('[id="' + id + '"]');
 }
+
+/**
+ * Group adjacent single-character inputs into candidate split-OTP groups.
+ *
+ * A group is returned only when:
+ * 1. Its size is 4–8 (OTP length range).
+ * 2. Every input passes the non-OTP type filter.
+ * 3. Every input accepts at most one character (maxlength=1 or size ≤ 2).
+ * 4. Inputs share a common name base (same prefix with trailing digits, or identical name).
+ * 5. At least one input in the group has OTP context (keyword in name/id,
+ *    autocomplete, or label).
+ *
+ * Returns an array of arrays, each inner array a left-to-right group of
+ * HTMLInputElement siblings that form one logical OTP field.
+ *
+ * @param {Document | Element} root
+ * @returns {HTMLInputElement[][]}
+ */
+export function detectOTPSplitGroups(root = document) {
+  const inputs = Array.from(
+    root.querySelectorAll("input:not([type='hidden'])"),
+  ).filter((el) => !nonOTPTypes().has((el.type || "text").toLowerCase()));
+
+  const candidateInputs = inputs.filter(isSingleCharInput);
+
+  if (candidateInputs.length < 4) return [];
+
+  const groups = [];
+  let current = [candidateInputs[0]];
+
+  for (let i = 1; i < candidateInputs.length; i++) {
+    const prev = candidateInputs[i - 1];
+    const cur = candidateInputs[i];
+    if (sameNameBase(prev, cur) && areSiblings(prev, cur)) {
+      current.push(cur);
+    } else {
+      if (current.length >= 4 && current.length <= 8) {
+        groups.push(current);
+      }
+      current = [cur];
+    }
+  }
+  if (current.length >= 4 && current.length <= 8) {
+    groups.push(current);
+  }
+
+  return groups.filter((g) => g.some((el) => isOTPInput(el, root)));
+}
+
+/** True when the input is designed for a single character. */
+function isSingleCharInput(el) {
+  const ml = el.getAttribute("maxlength");
+  if (ml === "1") return true;
+  const sz = el.getAttribute("size");
+  if (sz !== null && Number(sz) <= 2) return true;
+  const w = el.style.width;
+  if (w && /^1\.?\d?(em|ch|rem)$/.test(w)) return true;
+  return false;
+}
+
+/**
+ * True when two inputs share a name base.
+ * Uses the name attribute; falls back to id when name is empty.
+ * A base is the identifier with a trailing-digit suffix stripped
+ * (e.g. "pin-0" → "pin-").  If neither contains a trailing digit
+ * the identifiers must be identical.
+ */
+function sameNameBase(a, b) {
+  const baseA = getBaseIdent(a);
+  const baseB = getBaseIdent(b);
+  return baseA === baseB && baseA.length > 0;
+}
+
+function getBaseIdent(el) {
+  const raw = el.name || el.id || "";
+  return raw.replace(/_\d+$|-\d+$|\d+$/, "");
+}
+
+/** True when two elements have the same immediate parent. */
+function areSiblings(a, b) {
+  return a.parentElement === b.parentElement;
+}
