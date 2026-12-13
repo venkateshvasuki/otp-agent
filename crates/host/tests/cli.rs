@@ -219,5 +219,5 @@ fn get_source_all_both_unavailable_returns_fail_closed() {
     let outcome = execute_get(&args, &cfg);
 
     assert!(!outcome.ok);
-    assert_eq!(outcome.message, "no_matching_otp");
+    assert_eq!(outcome.message, "messages_db_unavailable");
 }

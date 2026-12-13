@@ -134,7 +134,7 @@ fn collect_msgs(args: &GetArgs, cfg: &Config) -> Result<Vec<RawMessage>, OtpErro
                     (Ok(ms), Ok(ml)) => Ok(ms.into_iter().chain(ml).collect()),
                     (Ok(ms), Err(_)) => Ok(ms),
                     (Err(_), Ok(ml)) => Ok(ml),
-                    (Err(_), Err(_)) => Err(OtpError::NoMatchingOtp),
+                    (Err(_), Err(_)) => Err(OtpError::MessagesDbUnavailable),
                 }
             })
         }
