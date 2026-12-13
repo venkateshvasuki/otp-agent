@@ -19,8 +19,6 @@ describe("requestOTP", () => {
   });
 
   it("calls sendNativeMessage with the hostname as domain", async () => {
-    const { _resetConfig } = await import("../src/config.js");
-    _resetConfig();
     chrome.runtime.sendNativeMessage.mockResolvedValue({
       ok: true,
       code: "123456",
@@ -46,8 +44,6 @@ describe("requestOTP", () => {
   });
 
   it("passes the domain through unchanged", async () => {
-    const { _resetConfig } = await import("../src/config.js");
-    _resetConfig();
     chrome.runtime.sendNativeMessage.mockResolvedValue({
       ok: true,
       code: "456789",

@@ -3,6 +3,7 @@ import {
   applyHostConfig,
   nonOTPTypes,
   nativeTimeoutMs,
+  waitSeconds,
   _resetConfig,
 } from "../src/config.js";
 
@@ -21,6 +22,10 @@ describe("config", () => {
 
     it("has the expected default timeout", () => {
       expect(nativeTimeoutMs()).toBe(30_000);
+    });
+
+    it("has the expected default wait", () => {
+      expect(waitSeconds()).toBe(15);
     });
   });
 
@@ -42,13 +47,22 @@ describe("config", () => {
       expect(nativeTimeoutMs()).toBe(60_000);
     });
 
+    it("applies custom wait from host config", () => {
+      applyHostConfig({
+        wait_seconds: 20,
+      });
+      expect(waitSeconds()).toBe(20);
+    });
+
     it("applies all config values at once", () => {
       applyHostConfig({
         non_otp_types: ["date"],
         native_timeout_ms: 10_000,
+        wait_seconds: 25,
       });
       expect(nonOTPTypes().has("date")).toBe(true);
       expect(nativeTimeoutMs()).toBe(10_000);
+      expect(waitSeconds()).toBe(25);
     });
   });
 
@@ -84,6 +98,13 @@ describe("config", () => {
       expect(nativeTimeoutMs()).toBe(30_000);
       applyHostConfig({ native_timeout_ms: -1 });
       expect(nativeTimeoutMs()).toBe(30_000);
+    });
+
+    it("ignores zero or negative wait", () => {
+      applyHostConfig({ wait_seconds: 0 });
+      expect(waitSeconds()).toBe(15);
+      applyHostConfig({ wait_seconds: -1 });
+      expect(waitSeconds()).toBe(15);
     });
   });
 });
