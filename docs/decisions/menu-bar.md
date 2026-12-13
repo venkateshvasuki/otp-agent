@@ -17,8 +17,16 @@ sets the guiding constraint: keep the system small.
 1. **Stack: a Rust tray app**, built in this workspace as a new binary crate
    alongside `otp-core`/`otp-readers`/`otp-host`.
 2. **Status transport: a status file.** Status is a small JSON document at
-   `~/.config/otp-agent/status.json`, written atomically (write a temp file in
-   the same directory, then rename), read by the tray app on its refresh tick.
+   `~/.config/otp-agent/status.json`, written atomically (write a uniquely
+   named temp file in the same directory, then rename), created with mode
+   `0600`, and read by the tray app on its refresh tick.
+3. **Writers and semantics.** The tray app probes source access itself on each
+   refresh — read-only checks against `chat.db` and the Mail store, new code
+   (no resident component is assumed). The native host records per-retrieval
+   status during each Chrome-initiated retrieval. Because no resident daemon
+   exists, "agent running / stopped" and "Chrome connection status" are
+   **last-observed states inferred from the file's freshness**, not live
+   process checks.
 
 ## Options considered
 
@@ -26,7 +34,7 @@ sets the guiding constraint: keep the system small.
 
 | Option | Verdict | One-line reason |
 |---|---|---|
-| Rust tray app | **Accepted** | One language and toolchain; reuses `otp-core` types and `otp-readers` probes; keeps the system small per design §8. |
+| Rust tray app | **Accepted** | One language and toolchain; reuses `otp-core` types (per-source access checks are new code — `otp-readers` has no probes today); keeps the system small per design §8. |
 | SwiftUI app | Rejected | A second language and toolchain (Xcode/Swift) duplicating status logic for a status-only app; against "keep the system small". |
 
 ### Status transport
@@ -42,7 +50,8 @@ sets the guiding constraint: keep the system small.
 - **Rust tray crates are less polished than SwiftUI** for menu-bar behavior
   (icons, menu states). Mitigation: the app's scope is a status readout, not a
   rich UI; if tray behavior proves unstable on a given macOS version, the same
-  binary keeps working as a CLI status command (`otp-agent status`).
+  status logic keeps working as a CLI command (the command's name is left to
+  VAS-75).
 - **Status file is pull-based**: the app sees status on its tick, not live. At
   this scale a few seconds of lag is acceptable; a socket would buy liveness we
   do not need.
@@ -58,8 +67,11 @@ sets the guiding constraint: keep the system small.
   file in the same directory followed by `rename`, which is atomic on APFS; a
   reader either sees the old or the new file, never a mix. A corrupt or
   unparsable file is treated as "unknown", never guessed.
-- **Concurrent writers**: last rename wins; readers never observe a partial
-  state, so contention degrades freshness, not correctness.
+- **Concurrent writers**: each write uses a **unique temp file name** (for
+  example pid- or counter-suffixed), so two writers cannot interleave into one
+  temp file and publish a torn snapshot; with unique names, last rename wins
+  and readers never observe a partial state — contention degrades freshness,
+  not correctness.
 - **Tray app crash**: the status file is unaffected; restarting the app
   re-reads it. No state lives in the app.
 - **Permission errors on `chat.db`/Mail**: the status writer records the failed
@@ -76,6 +88,7 @@ sets the guiding constraint: keep the system small.
 - Status is derived from access checks and retrieval bookkeeping (did the query
   run, did it succeed, how many candidates), never from candidate message
   content. The writer never parses OTP codes to produce status.
-- The file inherits the project's standing rule (design §10): no real OTP in
-  fixtures, logs, or any persistent artifact. The status file is a persistent
-  artifact and is held to the same rule.
+- The file inherits the project's security model (design §7, OTP handling): no
+  OTPs on disk, ever, in any persistent artifact. The status file is a
+  persistent artifact and is held to the same rule — its schema simply has no
+  place for a code.
