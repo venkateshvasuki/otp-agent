@@ -93,7 +93,7 @@ fn build_get_response(id: &str, raw: &str) -> String {
 // ── Unique match ───────────────────────────────────────────────────
 
 #[test]
-fn unique_match_returns_one_message() {
+fn gmail_unique_match_returns_one_message() {
     let (token_path, _tdir) = build_token_file("fake-token");
 
     let raw = build_raw_email(
@@ -131,7 +131,7 @@ fn unique_match_returns_one_message() {
 // ── Ambiguity ──────────────────────────────────────────────────────
 
 #[test]
-fn multiple_messages_with_different_codes_returns_all() {
+fn gmail_multiple_messages_with_different_codes_returns_all() {
     let (token_path, _tdir) = build_token_file("fake-token");
 
     let raw1 = build_raw_email("noreply@example.com", -20, "OTP: 111111");
@@ -169,7 +169,7 @@ fn multiple_messages_with_different_codes_returns_all() {
 // ── Domain mismatch ─────────────────────────────────────────────────
 
 #[test]
-fn only_matching_domain_messages_returned() {
+fn gmail_only_matching_domain_messages_returned() {
     let (token_path, _tdir) = build_token_file("fake-token");
 
     let raw = build_raw_email("no-reply@other.com", -30, "Verification code: 999999");
@@ -202,7 +202,7 @@ fn only_matching_domain_messages_returned() {
 // ── Missing token → access_denied ──────────────────────────────────
 
 #[test]
-fn missing_token_file_returns_access_denied() {
+fn gmail_missing_token_file_returns_access_denied() {
     let reader = GmailReader::new("/nonexistent/token/path".to_string(), test_cfg());
     let window = otp_core::types::TimeWindow {
         max_age_seconds: 180,
@@ -213,7 +213,7 @@ fn missing_token_file_returns_access_denied() {
 }
 
 #[test]
-fn empty_token_file_returns_access_denied() {
+fn gmail_empty_token_file_returns_access_denied() {
     let (token_path, _tdir) = build_token_file("");
     let reader = GmailReader::new(token_path, test_cfg());
     let window = otp_core::types::TimeWindow {
@@ -225,7 +225,7 @@ fn empty_token_file_returns_access_denied() {
 }
 
 #[test]
-fn whitespace_only_token_file_returns_access_denied() {
+fn gmail_whitespace_only_token_file_returns_access_denied() {
     let (token_path, _tdir) = build_token_file("   \n  ");
     let reader = GmailReader::new(token_path, test_cfg());
     let window = otp_core::types::TimeWindow {
@@ -239,7 +239,7 @@ fn whitespace_only_token_file_returns_access_denied() {
 // ── API returns 401 → access_denied ────────────────────────────────
 
 #[test]
-fn api_returns_401_maps_to_access_denied() {
+fn gmail_api_returns_401_maps_to_access_denied() {
     let (token_path, _tdir) = build_token_file("expired-token");
 
     // When the transport returns AccessDenied (simulating 401/403), the reader surfaces it.
@@ -262,7 +262,7 @@ fn api_returns_401_maps_to_access_denied() {
 // ── No messages in list ────────────────────────────────────────────
 
 #[test]
-fn empty_message_list_returns_empty_vec() {
+fn gmail_empty_message_list_returns_empty_vec() {
     let (token_path, _tdir) = build_token_file("fake-token");
 
     let mut pages = std::collections::HashMap::new();
@@ -287,7 +287,7 @@ fn empty_message_list_returns_empty_vec() {
 // ── Deduplication by message ID ────────────────────────────────────
 
 #[test]
-fn deduplicates_by_message_id() {
+fn gmail_deduplicates_by_message_id() {
     let (token_path, _tdir) = build_token_file("fake-token");
 
     // Two messages with the same id in the list.
