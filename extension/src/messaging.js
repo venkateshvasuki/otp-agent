@@ -1,5 +1,6 @@
+import { nativeTimeoutMs, applyHostConfig } from "./config.js";
+
 const HOST_NAME = "com.otpagent.host";
-const NATIVE_TIMEOUT_MS = 30_000;
 
 /**
  * Send an OTP request to the native host over Native Messaging.
@@ -8,7 +9,7 @@ const NATIVE_TIMEOUT_MS = 30_000;
 export async function requestOTP(domain) {
   let timeoutId;
   const timeout = new Promise((_, reject) => {
-    timeoutId = setTimeout(() => reject(new Error("timeout")), NATIVE_TIMEOUT_MS);
+    timeoutId = setTimeout(() => reject(new Error("timeout")), nativeTimeoutMs());
   });
 
   try {
@@ -20,6 +21,10 @@ export async function requestOTP(domain) {
       timeout,
     ]);
     clearTimeout(timeoutId);
+    // Apply host config if present in the response.
+    if (response && response.config) {
+      applyHostConfig(response.config);
+    }
     return response;
   } catch (err) {
     clearTimeout(timeoutId);

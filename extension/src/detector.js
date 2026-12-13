@@ -1,27 +1,4 @@
-const OTP_KEYWORDS = [
-  "otp",
-  "one-time",
-  "verification",
-  "2fa",
-  "mfa",
-  "token",
-  "pin",
-  "passcode",
-];
-
-const NON_OTP_TYPES = new Set([
-  "password",
-  "checkbox",
-  "radio",
-  "submit",
-  "button",
-  "file",
-  "image",
-  "reset",
-  "search",
-  "color",
-  "range",
-]);
+import { otpKeywords, nonOTPTypes } from "./config.js";
 
 /**
  * Returns all OTP-relevant input elements in `root`.
@@ -42,7 +19,7 @@ export function detectOTPInputs(root = document) {
 
 function isOTPInput(input, root) {
   const type = (input.type || "text").toLowerCase();
-  if (NON_OTP_TYPES.has(type)) return false;
+  if (nonOTPTypes().has(type)) return false;
 
   const autocomplete = (input.autocomplete || "").toLowerCase();
   if (autocomplete.split(/\s+/).includes("one-time-code")) return true;
@@ -58,7 +35,7 @@ function isOTPInput(input, root) {
 }
 
 function keywordMatch(str) {
-  return OTP_KEYWORDS.some((kw) => str.includes(kw));
+  return otpKeywords().some((kw) => str.includes(kw));
 }
 
 function hasOTPLabel(input, root) {

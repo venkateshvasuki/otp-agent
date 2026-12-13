@@ -1,5 +1,6 @@
 use std::io::{self, Read, Write};
 
+use otp_core::config::Config;
 use otp_host::native::{self, ERROR_RESPONSE_JSON};
 use otp_host::protocol::{self, read_frame, MAX_FRAME_SIZE};
 
@@ -30,8 +31,9 @@ fn frame_error_writes_error_response() {
         pos: 0,
     };
     let mut writer = Vec::new();
+    let cfg = Config::default();
 
-    native::serve(&mut reader, &mut writer, MAX_FRAME_SIZE);
+    native::serve(&mut reader, &mut writer, &cfg);
 
     // Exactly one frame: the error response.
     let mut cursor = io::Cursor::new(&writer[..]);
@@ -76,7 +78,34 @@ fn write_failure_exits_cleanly() {
     // that returns a valid frame, and a writer that fails on write_all.
 
     let mut writer = FailingWriter;
+    let cfg = Config::default();
 
     // Must not panic.
-    native::serve(&mut reader, &mut writer, MAX_FRAME_SIZE);
+    native::serve(&mut reader, &mut writer, &cfg);
+}
+
+#[test]
+fn valid_request_includes_config() {
+    // A valid message gets an echo response that also includes config.
+    let request = r#"{"action":"get_otp","domain":"example.com"}"#;
+    let mut frame_buf = Vec::new();
+    protocol::write_frame(&mut frame_buf, request, MAX_FRAME_SIZE).unwrap();
+
+    let mut reader = io::Cursor::new(frame_buf);
+    let mut writer = Vec::new();
+    let cfg = Config::default();
+
+    native::serve(&mut reader, &mut writer, &cfg);
+
+    let mut cursor = io::Cursor::new(&writer[..]);
+    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+        .expect("should read a frame")
+        .expect("frame should be Some");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&frame).expect("response must be valid JSON");
+    assert_eq!(parsed["echo"], serde_json::json!(request));
+    let config = &parsed["config"];
+    assert!(config["otp_keywords"].is_array());
+    assert!(config["non_otp_types"].is_array());
+    assert!(config["native_timeout_ms"].is_number());
 }

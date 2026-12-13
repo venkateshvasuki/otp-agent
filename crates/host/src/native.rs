@@ -24,23 +24,32 @@ pub fn run_native_loop() {
     };
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    serve(&mut stdin.lock(), &mut stdout.lock(), cfg.max_frame_size);
+    serve(&mut stdin.lock(), &mut stdout.lock(), &cfg);
 }
 
 /// Serve the Native Messaging protocol on generic reader/writer.
-pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, max_frame_size: u32) {
+pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
     loop {
-        match protocol::read_frame(reader, max_frame_size) {
+        match protocol::read_frame(reader, cfg.max_frame_size) {
             Ok(Some(payload)) => {
-                let echo = serde_json::json!({ "echo": payload });
-                if let Err(e) = protocol::write_frame(writer, &echo.to_string(), max_frame_size) {
+                let response = serde_json::json!({
+                    "echo": payload,
+                    "config": {
+                        "otp_keywords": cfg.otp_keywords,
+                        "non_otp_types": cfg.non_otp_types,
+                        "native_timeout_ms": cfg.native_timeout_ms,
+                    }
+                });
+                if let Err(e) =
+                    protocol::write_frame(writer, &response.to_string(), cfg.max_frame_size)
+                {
                     eprintln!("write error: {e}");
                     break;
                 }
             }
             Ok(None) => break,
             Err(_) => {
-                let _ = protocol::write_frame(writer, ERROR_RESPONSE_JSON, max_frame_size);
+                let _ = protocol::write_frame(writer, ERROR_RESPONSE_JSON, cfg.max_frame_size);
                 break;
             }
         }
