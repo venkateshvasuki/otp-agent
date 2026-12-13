@@ -104,22 +104,23 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
 /// are used (degradation).  Only returns an error when both sources fail or
 /// the requested single source fails.
 fn collect_msgs(args: &GetArgs, cfg: &Config) -> Result<Vec<RawMessage>, OtpError> {
+    let max_age_seconds = args.max_age_seconds;
     match args.source.as_str() {
         "messages" => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
-            messages::query_messages(&db, args.max_age_seconds, cfg)
+            messages::query_messages(&db, max_age_seconds, cfg)
         }
         "mail" => {
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
-            mail::query_mail(&mail, args.max_age_seconds)
+            mail::query_mail(&mail, max_age_seconds)
         }
         "all" => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
 
             std::thread::scope(|s| {
-                let h_msgs = s.spawn(|| messages::query_messages(&db, args.max_age_seconds, cfg));
-                let h_mail = s.spawn(|| mail::query_mail(&mail, args.max_age_seconds));
+                let h_msgs = s.spawn(|| messages::query_messages(&db, max_age_seconds, cfg));
+                let h_mail = s.spawn(|| mail::query_mail(&mail, max_age_seconds));
 
                 let res_msgs = match h_msgs.join() {
                     Ok(r) => r,

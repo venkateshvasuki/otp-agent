@@ -29,7 +29,7 @@ describe("requestOTP", () => {
 
     expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledWith(
       "com.otpagent.host",
-      { action: "get_otp", domain: "accounts.example.com" },
+      { action: "get_otp", domain: "accounts.example.com", wait_seconds: 15 },
     );
   });
 
@@ -53,6 +53,7 @@ describe("requestOTP", () => {
 
     const call = chrome.runtime.sendNativeMessage.mock.calls[0];
     expect(call[1].domain).toBe("login.example.com");
+    expect(call[1].wait_seconds).toBe(15);
   });
 
   it("applies host config from the response", async () => {

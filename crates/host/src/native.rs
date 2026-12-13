@@ -88,14 +88,21 @@ fn handle_request(payload: &str, cfg: &Config) -> RetrievalOutcome {
 }
 
 /// Load the registry, query both sources, merge, and run the engine.
+///
+/// When the first attempt yields `no_matching_otp`, the host retries with
+/// increasing backoff (1s, 2s, 4s, …) up to the server-capped wait window.
+/// `otp_expired` and `ambiguous_otp` are final and are returned immediately.
 fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
-    // Design §5: server-side cap regardless of what the extension requests.
+    // Design §5: server-side caps regardless of what the extension requests.
     let mut capped_req = req.clone();
     if capped_req.max_age_seconds > cfg.server_max_age_seconds {
         capped_req.max_age_seconds = cfg.server_max_age_seconds;
     }
-    let registry_path = expand_path(&cfg.default_registry_path);
+    if capped_req.wait_seconds > cfg.server_max_wait_seconds {
+        capped_req.wait_seconds = cfg.server_max_wait_seconds;
+    }
 
+    let registry_path = expand_path(&cfg.default_registry_path);
     let registry = match load_registry(&registry_path, cfg) {
         Ok(r) => r,
         Err(e) => {
@@ -115,7 +122,64 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
         }
     };
 
-    engine::retrieve(&registry, &capped_req, &merged, cfg)
+    let mut outcome = engine::retrieve(&registry, &capped_req, &merged, cfg);
+
+    // Only retry when there are no matching messages at all — the code may
+    // not have arrived yet.  Expired and ambiguous are final.
+    if outcome.message == OtpError::NoMatchingOtp.message() && capped_req.wait_seconds > 0 {
+        // An absurd window would overflow Instant addition; skip retry instead.
+        let Some(deadline) = std::time::Instant::now()
+            .checked_add(std::time::Duration::from_secs(capped_req.wait_seconds))
+        else {
+            return outcome;
+        };
+        let mut backoff = std::time::Duration::from_secs(1);
+        let mut attempts: u32 = 0;
+
+        loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let sleep = backoff.min(remaining);
+            std::thread::sleep(sleep);
+
+            let merged = match collect_all_sources(&capped_req, cfg) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!(
+                        "native host: domain {}: retry source collection failed: {}",
+                        capped_req.domain,
+                        e.message()
+                    );
+                    backoff = backoff.saturating_mul(2);
+                    continue;
+                }
+            };
+            attempts += 1;
+            outcome = engine::retrieve(&registry, &capped_req, &merged, cfg);
+
+            // Stop on anything other than "still no match".
+            if outcome.message != OtpError::NoMatchingOtp.message() {
+                return outcome;
+            }
+            backoff = backoff.saturating_mul(2);
+        }
+
+        // Window elapsed without a unique match.
+        eprintln!(
+            "native host: domain {}: wait window elapsed after {attempts} retry attempt(s), returning timeout",
+            capped_req.domain
+        );
+        return RetrievalOutcome {
+            ok: false,
+            code: None,
+            source: None,
+            message: OtpError::Timeout.message().to_string(),
+        };
+    }
+
+    outcome
 }
 
 /// Query both sources concurrently; degrade on one failure.

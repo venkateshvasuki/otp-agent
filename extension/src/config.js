@@ -13,17 +13,21 @@ const DEFAULTS = Object.freeze({
     "color",
     "range",
   ]),
+  // Invariant: the extension races each request against native_timeout_ms,
+  // so that must stay above wait_seconds * 1000 plus collection margin.
   native_timeout_ms: 30_000,
+  wait_seconds: 15,
 });
 
 /** Mutable config, seeded from built-in defaults. */
 let _non_otp_types = new Set(DEFAULTS.non_otp_types);
 let _native_timeout_ms = DEFAULTS.native_timeout_ms;
+let _wait_seconds = DEFAULTS.wait_seconds;
 
 /**
  * Apply config from the native host.
  * Unknown or missing keys are ignored; existing values are kept.
- * @param {{ non_otp_types?: string[], native_timeout_ms?: number }} cfg
+ * @param {{ non_otp_types?: string[], native_timeout_ms?: number, wait_seconds?: number }} cfg
  */
 export function applyHostConfig(cfg) {
   if (!cfg) return;
@@ -32,6 +36,9 @@ export function applyHostConfig(cfg) {
   }
   if (typeof cfg.native_timeout_ms === "number" && cfg.native_timeout_ms > 0) {
     _native_timeout_ms = cfg.native_timeout_ms;
+  }
+  if (typeof cfg.wait_seconds === "number" && cfg.wait_seconds > 0) {
+    _wait_seconds = cfg.wait_seconds;
   }
 }
 
@@ -45,8 +52,14 @@ export function nativeTimeoutMs() {
   return _native_timeout_ms;
 }
 
+/** Current wait window in seconds. */
+export function waitSeconds() {
+  return _wait_seconds;
+}
+
 /** Reset to built-in defaults (test-only). */
 export function _resetConfig() {
   _non_otp_types = new Set(DEFAULTS.non_otp_types);
   _native_timeout_ms = DEFAULTS.native_timeout_ms;
+  _wait_seconds = DEFAULTS.wait_seconds;
 }
