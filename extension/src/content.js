@@ -97,11 +97,13 @@ async function tryAutofillSplit(groups) {
   const freshGroups = detectOTPSplitGroups();
   if (freshGroups.length === 0) return;
   const freshGroup = freshGroups[0];
-  const freshEmpty = freshGroup.find((el) => el.value === "");
-  if (!freshEmpty || !freshEmpty.isConnected) return;
 
-  const startIdx = freshGroup.indexOf(freshEmpty);
-  fillSplitOTPGroup(freshGroup.slice(startIdx), response.code);
+  // Fail closed: fill the whole group from index 0 only when every box
+  // is empty and the code length matches exactly.
+  const allEmpty = freshGroup.every((el) => el.value === "" && el.isConnected);
+  if (!allEmpty) return;
+
+  if (!fillSplitOTPGroup(freshGroup, response.code)) return;
 }
 
 /**
