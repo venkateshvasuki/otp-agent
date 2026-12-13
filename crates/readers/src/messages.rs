@@ -18,6 +18,7 @@ pub struct MessagesReader {
 }
 
 impl MessagesReader {
+    /// Creates a reader that queries `chat.db` at the given path.
     pub fn new(db_path: String, cfg: Config) -> Self {
         Self { db_path, cfg }
     }

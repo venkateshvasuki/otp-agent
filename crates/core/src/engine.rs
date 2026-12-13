@@ -13,8 +13,10 @@ use std::collections::HashSet;
 /// A pluggable source of raw OTP messages.
 ///
 /// Declared in `otp-core` so `otp-readers` can implement it
-/// without creating a circular dependency.
-pub trait SourceReader {
+/// without creating a circular dependency.  Readers must be
+/// `Sync + Send` so the engine can query them concurrently.
+pub trait SourceReader: Sync + Send {
+    /// Read raw messages that fall within the given time window.
     fn read(&self, window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError>;
 }
 
@@ -49,36 +51,40 @@ pub fn retrieve(
     };
 
     let mut msgs: Vec<RawMessage> = Vec::new();
-    let mut any_ok = false;
-    let mut last_err: Option<OtpError> = None;
 
-    for reader in readers {
-        match reader.read(&window) {
-            Ok(mut batch) => {
-                any_ok = true;
-                msgs.append(&mut batch);
-            }
-            Err(e) => {
-                last_err = Some(e);
+    if !readers.is_empty() {
+        let results = read_sources(readers, &window);
+        let mut any_ok = false;
+        let mut last_err: Option<OtpError> = None;
+
+        for res in results {
+            match res {
+                Ok(mut batch) => {
+                    any_ok = true;
+                    msgs.append(&mut batch);
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                }
             }
         }
-    }
 
-    if !any_ok && !readers.is_empty() {
-        let msg = if readers.len() == 1 {
-            last_err
-                .as_ref()
-                .map(|e| e.message().to_string())
-                .unwrap_or_else(|| OtpError::MessagesDbUnavailable.message().to_string())
-        } else {
-            OtpError::MessagesDbUnavailable.message().to_string()
-        };
-        return RetrievalOutcome {
-            ok: false,
-            code: None,
-            source: None,
-            message: msg,
-        };
+        if !any_ok {
+            let msg = if readers.len() == 1 {
+                last_err
+                    .as_ref()
+                    .map(|e| e.message().to_string())
+                    .unwrap_or_else(|| OtpError::MessagesDbUnavailable.message().to_string())
+            } else {
+                OtpError::MessagesDbUnavailable.message().to_string()
+            };
+            return RetrievalOutcome {
+                ok: false,
+                code: None,
+                source: None,
+                message: msg,
+            };
+        }
     }
 
     let now = current_epoch();
@@ -115,6 +121,26 @@ pub fn retrieve(
     }
 
     classify(fresh_codes, fresh_source, any_expired)
+}
+
+/// Query every reader concurrently, returning one result per reader.
+///
+/// A panicking reader is mapped to `MessagesDbUnavailable` so one
+/// panicking source degrades to the other instead of crashing the host.
+fn read_sources(
+    readers: &[&dyn SourceReader],
+    window: &TimeWindow,
+) -> Vec<Result<Vec<RawMessage>, OtpError>> {
+    std::thread::scope(|s| {
+        let handles: Vec<_> = readers
+            .iter()
+            .map(|r| s.spawn(move || r.read(window)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or(Err(OtpError::MessagesDbUnavailable)))
+            .collect()
+    })
 }
 
 fn classify(fresh: HashSet<String>, source: Option<Source>, any_expired: bool) -> RetrievalOutcome {
@@ -414,5 +440,59 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("777777"));
+    }
+
+    // ── reader error propagation ──
+
+    struct ErrReader(OtpError);
+
+    impl SourceReader for ErrReader {
+        fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
+            Err(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn single_reader_error_propagates() {
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
+        let req = test_request(300);
+        let reader = ErrReader(OtpError::MailUnavailable);
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "mail_unavailable");
+    }
+
+    #[test]
+    fn failed_reader_degraded_when_another_succeeds() {
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
+        let req = test_request(300);
+        let good = StaticReader {
+            msgs: vec![msg(
+                Source::Mail,
+                "no-reply@example.com",
+                "Verification code: 888888",
+                5,
+            )],
+        };
+        let bad = ErrReader(OtpError::MailUnavailable);
+        let readers: &[&dyn SourceReader] = &[&bad, &good];
+        let outcome = retrieve(&reg, &req, readers, &cfg);
+        assert!(outcome.ok);
+        assert_eq!(outcome.code.as_deref(), Some("888888"));
+    }
+
+    #[test]
+    fn two_error_readers_returns_messages_db_unavailable() {
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
+        let req = test_request(300);
+        let r1 = ErrReader(OtpError::MailUnavailable);
+        let r2 = ErrReader(OtpError::MailUnavailable);
+        let readers: &[&dyn SourceReader] = &[&r1, &r2];
+        let outcome = retrieve(&reg, &req, readers, &cfg);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "messages_db_unavailable");
     }
 }

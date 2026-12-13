@@ -25,6 +25,7 @@ pub struct MailReader {
 }
 
 impl MailReader {
+    /// Creates a reader that scans `.emlx` files under the given store root.
     pub fn new(store_root: String) -> Self {
         Self { store_root }
     }

@@ -1,18 +1,11 @@
+mod common;
+
+use common::StaticReader;
 use otp_core::config::Config;
-use otp_core::engine::{retrieve, SourceReader};
+use otp_core::engine::retrieve;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RawMessage, Source, TimeWindow};
+use otp_core::types::{OtpRequest, RawMessage, Source};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-struct StaticReader {
-    msgs: Vec<RawMessage>,
-}
-
-impl SourceReader for StaticReader {
-    fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, otp_core::error::OtpError> {
-        Ok(self.msgs.clone())
-    }
-}
 
 fn now() -> i64 {
     SystemTime::now()

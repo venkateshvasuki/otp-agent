@@ -120,10 +120,17 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
 
     let mut outcome = engine::retrieve(&registry, &capped_req, &reader_refs, cfg);
 
-    // Only retry when there are no matching messages at all — the code may
-    // not have arrived yet.  Expired and ambiguous are final.
-    if outcome.message == OtpError::NoMatchingOtp.message() && capped_req.wait_seconds > 0 {
-        // An absurd window would overflow Instant addition; skip retry instead.
+    if !outcome.ok && !is_retryable(&outcome) {
+        eprintln!(
+            "native host: domain {}: {}",
+            capped_req.domain, outcome.message
+        );
+    }
+
+    // Retry when no message arrived yet or the sources are transiently
+    // unavailable (chat.db lock, mail dir missing, etc.).  Expired and
+    // ambiguous codes are final and return immediately.
+    if is_retryable(&outcome) && capped_req.wait_seconds > 0 {
         let Some(deadline) = std::time::Instant::now()
             .checked_add(std::time::Duration::from_secs(capped_req.wait_seconds))
         else {
@@ -143,14 +150,12 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
             attempts += 1;
             outcome = engine::retrieve(&registry, &capped_req, &reader_refs, cfg);
 
-            // Stop on anything other than "still no match".
-            if outcome.message != OtpError::NoMatchingOtp.message() {
+            if !is_retryable(&outcome) {
                 return outcome;
             }
             backoff = backoff.saturating_mul(2);
         }
 
-        // Window elapsed without a unique match.
         eprintln!(
             "native host: domain {}: wait window elapsed after {attempts} retry attempt(s), returning timeout",
             capped_req.domain
@@ -164,6 +169,15 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
     }
 
     outcome
+}
+
+/// True when the outcome justifies retrying — no match yet, or sources
+/// were temporarily unavailable (the OTP may simply not have arrived).
+fn is_retryable(outcome: &RetrievalOutcome) -> bool {
+    outcome.message == OtpError::NoMatchingOtp.message()
+        || outcome.message == OtpError::MessagesDbUnavailable.message()
+        || outcome.message == OtpError::MailUnavailable.message()
+        || outcome.message == OtpError::AccessDenied.message()
 }
 
 fn build_readers(cfg: &Config) -> Vec<Box<dyn SourceReader>> {
