@@ -1,4 +1,4 @@
-import { nativeTimeoutMs, applyHostConfig } from "./config.js";
+import { nativeTimeoutMs, waitSeconds, applyHostConfig } from "./config.js";
 
 const HOST_NAME = "com.otpagent.host";
 
@@ -17,6 +17,7 @@ export async function requestOTP(domain) {
       chrome.runtime.sendNativeMessage(HOST_NAME, {
         action: "get_otp",
         domain,
+        wait_seconds: waitSeconds(),
       }),
       timeout,
     ]);

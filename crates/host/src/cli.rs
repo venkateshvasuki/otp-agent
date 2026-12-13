@@ -42,6 +42,10 @@ pub struct GetArgs {
     #[arg(long, value_name = "SECONDS", default_value = "180")]
     pub max_age_seconds: u64,
 
+    /// Wait window for retry/backoff when no match is found, in seconds.
+    #[arg(long, value_name = "SECONDS", default_value = "0")]
+    pub wait_seconds: u64,
+
     /// Path to chat.db (defaults to the config value or ~/Library/Messages/chat.db).
     #[arg(long, value_name = "PATH")]
     pub db_path: Option<String>,
@@ -82,7 +86,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         Err(e) => return failure(e),
     };
 
-    let merged = match collect_msgs(args, cfg) {
+    let merged = match collect_msgs(args, args.max_age_seconds, cfg) {
         Ok(v) => v,
         Err(e) => return failure(e),
     };
@@ -91,7 +95,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         action: "get_otp".to_string(),
         domain: args.domain.clone(),
         max_age_seconds: args.max_age_seconds,
-        wait_seconds: 0,
+        wait_seconds: args.wait_seconds,
         delivery_hint: None,
     };
 
@@ -103,23 +107,27 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
 /// For `--source all`, both readers run; if one fails, the other's results
 /// are used (degradation).  Only returns an error when both sources fail or
 /// the requested single source fails.
-fn collect_msgs(args: &GetArgs, cfg: &Config) -> Result<Vec<RawMessage>, OtpError> {
+fn collect_msgs(
+    args: &GetArgs,
+    max_age_seconds: u64,
+    cfg: &Config,
+) -> Result<Vec<RawMessage>, OtpError> {
     match args.source.as_str() {
         "messages" => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
-            messages::query_messages(&db, args.max_age_seconds, cfg)
+            messages::query_messages(&db, max_age_seconds, cfg)
         }
         "mail" => {
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
-            mail::query_mail(&mail, args.max_age_seconds)
+            mail::query_mail(&mail, max_age_seconds)
         }
         "all" => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
 
             std::thread::scope(|s| {
-                let h_msgs = s.spawn(|| messages::query_messages(&db, args.max_age_seconds, cfg));
-                let h_mail = s.spawn(|| mail::query_mail(&mail, args.max_age_seconds));
+                let h_msgs = s.spawn(|| messages::query_messages(&db, max_age_seconds, cfg));
+                let h_mail = s.spawn(|| mail::query_mail(&mail, max_age_seconds));
 
                 let res_msgs = match h_msgs.join() {
                     Ok(r) => r,
