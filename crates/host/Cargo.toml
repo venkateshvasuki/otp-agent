@@ -9,7 +9,7 @@ repository.workspace = true
 workspace = true
 
 [[bin]]
-name = "otp-host"
+name = "otp-agent-host"
 path = "src/main.rs"
 
 [dependencies]
