@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use clap::Parser;
+use otp_core::config::Config;
 
 fn main() {
     if std::env::args().any(|a| a == "--native") {
@@ -12,13 +13,24 @@ fn main() {
 
     match cli.command {
         otp_host::cli::Command::Get(args) => {
+            let cfg = match Config::load() {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("config error: {e}");
+                    std::process::exit(2);
+                }
+            };
             if args.debug {
                 eprintln!(
                     "debug: domain={} source={} max_age={} db_path={} registry={}",
-                    args.domain, args.source, args.max_age_seconds, args.db_path, args.registry
+                    args.domain,
+                    args.source,
+                    args.max_age_seconds,
+                    args.db_path.as_deref().unwrap_or("<config default>"),
+                    args.registry.as_deref().unwrap_or("<config default>")
                 );
             }
-            let outcome = otp_host::cli::execute_get(&args);
+            let outcome = otp_host::cli::execute_get(&args, &cfg);
             if args.debug {
                 eprintln!("debug: outcome={outcome:?}");
             }

@@ -1,3 +1,4 @@
+use otp_core::config::Config;
 use otp_core::engine::retrieve;
 use otp_core::registry::DomainRegistry;
 use otp_core::types::{OtpRequest, RawMessage, Source};
@@ -10,9 +11,16 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
-fn registry() -> DomainRegistry {
-    DomainRegistry::load(r#"{"domains":{"example.com":["Example Inc","example.com"]}}"#)
-        .unwrap_or_else(|e| panic!("test registry must load: {e}"))
+fn cfg() -> Config {
+    Config::default()
+}
+
+fn registry(c: &Config) -> DomainRegistry {
+    DomainRegistry::load(
+        r#"{"domains":{"example.com":["Example Inc","example.com"]}}"#,
+        c,
+    )
+    .unwrap_or_else(|e| panic!("test registry must load: {e}"))
 }
 
 fn req(max_age_seconds: u64) -> OtpRequest {
@@ -38,10 +46,13 @@ fn msg(source: Source, sender: &str, body: &str, age_secs: u64) -> RawMessage {
 
 #[test]
 fn unique_match_ok() {
+    let c = cfg();
+    let reg = registry(&c);
     let outcome = retrieve(
-        &registry(),
+        &reg,
         &req(300),
         &[msg(Source::Sms, "Example Inc", "Your OTP is 123456", 5)],
+        &c,
     );
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("123456"));
@@ -52,7 +63,9 @@ fn unique_match_ok() {
 
 #[test]
 fn no_candidate_returns_no_matching_otp() {
-    let outcome = retrieve(&registry(), &req(300), &[]);
+    let c = cfg();
+    let reg = registry(&c);
+    let outcome = retrieve(&reg, &req(300), &[], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "no_matching_otp");
     assert!(outcome.code.is_none());
@@ -62,8 +75,10 @@ fn no_candidate_returns_no_matching_otp() {
 
 #[test]
 fn two_distinct_codes_returns_ambiguous_otp() {
+    let c = cfg();
+    let reg = registry(&c);
     let outcome = retrieve(
-        &registry(),
+        &reg,
         &req(300),
         &[msg(
             Source::Sms,
@@ -71,6 +86,7 @@ fn two_distinct_codes_returns_ambiguous_otp() {
             "OTP: 123456 and also 654321",
             5,
         )],
+        &c,
     );
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "ambiguous_otp");
@@ -80,10 +96,13 @@ fn two_distinct_codes_returns_ambiguous_otp() {
 
 #[test]
 fn only_expired_returns_otp_expired() {
+    let c = cfg();
+    let reg = registry(&c);
     let outcome = retrieve(
-        &registry(),
+        &reg,
         &req(10),
         &[msg(Source::Sms, "Example Inc", "Your OTP: 123456", 30)],
+        &c,
     );
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "otp_expired");
@@ -93,10 +112,13 @@ fn only_expired_returns_otp_expired() {
 
 #[test]
 fn sender_outside_registry_no_match() {
+    let c = cfg();
+    let reg = registry(&c);
     let outcome = retrieve(
-        &registry(),
+        &reg,
         &req(300),
         &[msg(Source::Sms, "Unknown Bank", "Your OTP is 123456", 5)],
+        &c,
     );
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "no_matching_otp");

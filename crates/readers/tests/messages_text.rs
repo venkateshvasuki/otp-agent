@@ -1,11 +1,16 @@
 #![forbid(unsafe_code)]
 
+use otp_core::config::Config;
 use otp_core::error::OtpError;
 use otp_core::types::Source;
 use otp_readers::messages;
 
 fn db_path() -> String {
     concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/chat_text.db").to_owned()
+}
+
+fn cfg() -> Config {
+    Config::default()
 }
 
 /// The fixture has 12 rows: 5 recent inbound with text, 1 outbound,
@@ -17,7 +22,7 @@ fn db_path() -> String {
 #[test]
 fn messages_excludes_outbound() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msgs = messages::query_messages(&db_path(), 365 * 86400, &cfg()).unwrap();
     let thanks = msgs.iter().find(|m| m.body == "Thanks!");
     assert!(thanks.is_none(), "outbound message must be excluded");
 }
@@ -25,7 +30,7 @@ fn messages_excludes_outbound() {
 #[test]
 fn messages_null_text_excluded() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msgs = messages::query_messages(&db_path(), 365 * 86400, &cfg()).unwrap();
     let nulls = msgs.iter().filter(|m| m.body.is_empty());
     assert_eq!(nulls.count(), 0, "NULL text rows must be excluded");
 }
@@ -33,7 +38,7 @@ fn messages_null_text_excluded() {
 #[test]
 fn messages_time_window_filters_out_old_messages() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msgs = messages::query_messages(&db_path(), 365 * 86400, &cfg()).unwrap();
     let old_codes = msgs
         .iter()
         .filter(|m| m.body.contains("111111") || m.body.contains("222222"));
@@ -43,7 +48,7 @@ fn messages_time_window_filters_out_old_messages() {
 #[test]
 fn messages_short_window_returns_empty() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 3600).unwrap();
+    let msgs = messages::query_messages(&db_path(), 3600, &cfg()).unwrap();
     assert!(
         msgs.is_empty(),
         "1-hour window should return no messages from fixture"
@@ -52,7 +57,7 @@ fn messages_short_window_returns_empty() {
 
 #[test]
 fn messages_missing_db_maps_to_unavailable() {
-    let err = messages::query_messages("/nonexistent/chat.db", 3600).unwrap_err();
+    let err = messages::query_messages("/nonexistent/chat.db", 3600, &cfg()).unwrap_err();
     assert_eq!(
         err,
         OtpError::MessagesDbUnavailable,
@@ -63,7 +68,7 @@ fn messages_missing_db_maps_to_unavailable() {
 #[test]
 fn messages_unreadable_db_returns_error() {
     // A directory (not a file) as DB path triggers an SQLite open error.
-    let err = messages::query_messages("/", 3600).unwrap_err();
+    let err = messages::query_messages("/", 3600, &cfg()).unwrap_err();
     assert!(
         err == OtpError::MessagesDbUnavailable || err == OtpError::AccessDenied,
         "unreadable path must return error"
@@ -73,7 +78,7 @@ fn messages_unreadable_db_returns_error() {
 #[test]
 fn messages_service_is_imessage_for_imessage_rows() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msgs = messages::query_messages(&db_path(), 365 * 86400, &cfg()).unwrap();
     let imsg = msgs
         .iter()
         .find(|m| m.body == "Your code is 123456")
@@ -84,7 +89,7 @@ fn messages_service_is_imessage_for_imessage_rows() {
 #[test]
 fn messages_service_is_sms_for_sms_rows() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msgs = messages::query_messages(&db_path(), 365 * 86400, &cfg()).unwrap();
     let sms = msgs
         .iter()
         .find(|m| m.body == "OTP: 789012")
@@ -95,7 +100,7 @@ fn messages_service_is_sms_for_sms_rows() {
 #[test]
 fn messages_sender_id_normalised() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msgs = messages::query_messages(&db_path(), 365 * 86400, &cfg()).unwrap();
     let from_email = msgs
         .iter()
         .find(|m| m.body == "OTP: 789012")
@@ -112,7 +117,7 @@ fn messages_sender_id_normalised() {
 #[test]
 fn messages_received_at_is_timestamp() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msgs = messages::query_messages(&db_path(), 365 * 86400, &cfg()).unwrap();
     for m in &msgs {
         assert!(
             m.received_at > 0,
@@ -124,7 +129,7 @@ fn messages_received_at_is_timestamp() {
 #[test]
 fn messages_returns_raw_message_vec() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msgs = messages::query_messages(&db_path(), 365 * 86400, &cfg()).unwrap();
     assert!(!msgs.is_empty(), "should return at least one message");
     for m in &msgs {
         assert!(!m.body.is_empty(), "body must not be empty");
@@ -134,7 +139,7 @@ fn messages_returns_raw_message_vec() {
 #[test]
 fn messages_plus_only_sender_normalizes_empty() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msgs = messages::query_messages(&db_path(), 365 * 86400, &cfg()).unwrap();
     let from_plus = msgs
         .iter()
         .find(|m| m.body == "Code 999888")
@@ -146,7 +151,7 @@ fn messages_plus_only_sender_normalizes_empty() {
 #[test]
 fn messages_null_service_defaults_to_imessage() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msgs = messages::query_messages(&db_path(), 365 * 86400, &cfg()).unwrap();
     let msg = msgs
         .iter()
         .find(|m| m.body == "Service is null test")
@@ -158,7 +163,7 @@ fn messages_null_service_defaults_to_imessage() {
 #[test]
 fn messages_null_sender_defaults_to_empty() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msgs = messages::query_messages(&db_path(), 365 * 86400, &cfg()).unwrap();
     let msg = msgs
         .iter()
         .find(|m| m.body == "Null sender test")
@@ -169,7 +174,7 @@ fn messages_null_sender_defaults_to_empty() {
 #[test]
 fn messages_orphan_handle_does_not_crash() {
     #[allow(clippy::unwrap_used)]
-    let msgs = messages::query_messages(&db_path(), 365 * 86400).unwrap();
+    let msgs = messages::query_messages(&db_path(), 365 * 86400, &cfg()).unwrap();
     let msg = msgs
         .iter()
         .find(|m| m.body == "Orphan handle test")

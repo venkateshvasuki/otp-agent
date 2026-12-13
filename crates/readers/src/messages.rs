@@ -3,14 +3,12 @@
 //! Messages reader — reads chat.db (SQLite, read-only).
 
 use chrono::Utc;
+use otp_core::config::Config;
 use otp_core::error::OtpError;
 use otp_core::types::{RawMessage, Source};
 use rusqlite::OpenFlags;
 
 use crate::normalize;
-
-/// Hard cap on rows scanned, regardless of time window.
-const MESSAGES_LIMIT: i64 = 50;
 
 /// Queries recent inbound iMessage/SMS messages from `chat.db`.
 ///
@@ -18,7 +16,11 @@ const MESSAGES_LIMIT: i64 = 50;
 /// `is_from_me = 0`, `text` is not NULL, and the timestamp falls within
 /// `max_age_seconds` of now. Rows with a NULL `text` are skipped and handled
 /// by the attributed-body decoder.
-pub fn query_messages(db_path: &str, max_age_seconds: u64) -> Result<Vec<RawMessage>, OtpError> {
+pub fn query_messages(
+    db_path: &str,
+    max_age_seconds: u64,
+    cfg: &Config,
+) -> Result<Vec<RawMessage>, OtpError> {
     if !std::path::Path::new(db_path).exists() {
         return Err(OtpError::MessagesDbUnavailable);
     }
@@ -47,7 +49,7 @@ pub fn query_messages(db_path: &str, max_age_seconds: u64) -> Result<Vec<RawMess
         .map_err(|_| OtpError::MessagesDbUnavailable)?;
     let rows = stmt
         .query_map(
-            rusqlite::named_params! { ":cutoff": cutoff_apple, ":limit": MESSAGES_LIMIT },
+            rusqlite::named_params! { ":cutoff": cutoff_apple, ":limit": cfg.messages_limit },
             |row| {
                 let text: String = row.get(0)?;
                 let service: Option<String> = row.get(1)?;
@@ -65,7 +67,7 @@ pub fn query_messages(db_path: &str, max_age_seconds: u64) -> Result<Vec<RawMess
             Ok(r) => r,
             Err(_) => continue,
         };
-        if let Some(msg) = row_to_message(text, service, date, sender_raw) {
+        if let Some(msg) = row_to_message(text, service, date, sender_raw, cfg) {
             messages.push(msg);
         }
     }
@@ -78,8 +80,9 @@ fn row_to_message(
     service: Option<String>,
     date: i64,
     sender_raw: Option<String>,
+    cfg: &Config,
 ) -> Option<RawMessage> {
-    let received_at = normalize::apple_epoch_to_utc(date)?.timestamp();
+    let received_at = normalize::apple_epoch_to_utc(date, cfg.ns_threshold)?.timestamp();
     let source = match service.as_deref() {
         Some("SMS") => Source::Sms,
         _ => Source::Imessage,
