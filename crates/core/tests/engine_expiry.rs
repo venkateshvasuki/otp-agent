@@ -45,16 +45,7 @@ fn msg(source: Source, sender: &str, body: &str, age_secs: u64) -> RawMessage {
 }
 
 // ── only expired candidates → otp_expired ──
-
-#[test]
-fn only_expired_matching_messages_returns_otp_expired() {
-    let c = cfg();
-    let reg = registry(&c);
-    let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP: 123456", 60)];
-    let outcome = retrieve(&reg, &req(10), &msgs, &c);
-    assert!(!outcome.ok);
-    assert_eq!(outcome.message, "otp_expired");
-}
+// (The single-source case is pinned by engine.rs's only_expired_returns_otp_expired.)
 
 #[test]
 fn only_expired_across_sources_returns_otp_expired() {
