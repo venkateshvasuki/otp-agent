@@ -17,7 +17,9 @@ fn cfg() -> Config {
 
 fn registry(c: &Config) -> DomainRegistry {
     DomainRegistry::load(
-        r#"{"domains":{"example.com":["Example Inc","example.com"]}}"#,
+        r#"[domains]
+"example.com" = ["Example Inc", "example.com"]
+"#,
         c,
     )
     .unwrap_or_else(|e| panic!("test registry must load: {e}"))

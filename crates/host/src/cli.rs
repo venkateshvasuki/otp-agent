@@ -47,7 +47,7 @@ pub struct GetArgs {
     #[arg(long, value_name = "PATH")]
     pub db_path: Option<String>,
 
-    /// Path to the domain registry JSON file (defaults to the config value or ~/.config/otp-agent/domains.json).
+    /// Path to the domain registry TOML file (defaults to the config value or ~/.config/otp-agent/domains.toml).
     #[arg(long, value_name = "PATH")]
     pub registry: Option<String>,
 
@@ -102,12 +102,12 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
 
 /// Read and parse the registry file, mapping IO errors to catalog strings.
 fn load_registry_file(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpError> {
-    let json = std::fs::read_to_string(path).map_err(|e| match e.kind() {
+    let toml_str = std::fs::read_to_string(path).map_err(|e| match e.kind() {
         io::ErrorKind::PermissionDenied => OtpError::AccessDenied,
         _ => OtpError::InvalidRequest,
     })?;
 
-    DomainRegistry::load(&json, cfg).map_err(|_| OtpError::InvalidRequest)
+    DomainRegistry::load(&toml_str, cfg).map_err(|_| OtpError::InvalidRequest)
 }
 
 /// Expand a leading `~/` to the user's home directory.

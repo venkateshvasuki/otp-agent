@@ -13,7 +13,7 @@ fn committed_defaults_load() {
     assert_eq!(cfg.ns_threshold, 10_000_000_000);
     assert_eq!(cfg.max_frame_size, 1_048_576);
     assert!(cfg.default_db_path.contains("chat.db"));
-    assert!(cfg.default_registry_path.contains("domains.json"));
+    assert!(cfg.default_registry_path.contains("domains.toml"));
 }
 
 #[test]
