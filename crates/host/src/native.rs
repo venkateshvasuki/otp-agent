@@ -17,9 +17,6 @@ use otp_readers::{mail, messages};
 
 use crate::protocol;
 
-/// Well-known Native Messaging host name for the manifest.
-pub const HOST_NAME: &str = "com.otpagent.host";
-
 /// Runs the Native Messaging stdio loop (blocking).
 pub fn run_native_loop() {
     let cfg = match Config::load() {
@@ -34,6 +31,16 @@ pub fn run_native_loop() {
     serve(&mut stdin.lock(), &mut stdout.lock(), &cfg);
 }
 
+/// Build a fail-closed RetrievalOutcome from an OtpError.
+fn failure(err: OtpError) -> RetrievalOutcome {
+    RetrievalOutcome {
+        ok: false,
+        code: None,
+        source: None,
+        message: err.message().to_string(),
+    }
+}
+
 /// Serve the Native Messaging protocol on generic reader/writer.
 pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
     loop {
@@ -41,12 +48,8 @@ pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
             Ok(Some(payload)) => payload,
             Ok(None) => break,
             Err(_) => {
-                let resp = RetrievalOutcome {
-                    ok: false,
-                    code: None,
-                    source: None,
-                    message: OtpError::InvalidRequest.message().to_string(),
-                };
+                eprintln!("native host: protocol read error, sending invalid_request");
+                let resp = failure(OtpError::InvalidRequest);
                 if let Ok(json) = serde_json::to_string(&resp) {
                     let _ = protocol::write_frame(writer, &json, cfg.max_frame_size);
                 }
@@ -56,13 +59,7 @@ pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
 
         let resp = handle_request(&frame, cfg);
         let json = serde_json::to_string(&resp).unwrap_or_else(|_| {
-            serde_json::to_string(&RetrievalOutcome {
-                ok: false,
-                code: None,
-                source: None,
-                message: OtpError::InvalidRequest.message().to_string(),
-            })
-            .unwrap_or_default()
+            serde_json::to_string(&failure(OtpError::InvalidRequest)).unwrap_or_default()
         });
 
         if protocol::write_frame(writer, &json, cfg.max_frame_size).is_err() {
@@ -76,23 +73,17 @@ fn handle_request(payload: &str, cfg: &Config) -> RetrievalOutcome {
     let req: OtpRequest = match serde_json::from_str(payload) {
         Ok(r) => r,
         Err(_) => {
-            return RetrievalOutcome {
-                ok: false,
-                code: None,
-                source: None,
-                message: OtpError::InvalidRequest.message().to_string(),
-            };
+            eprintln!("native host: malformed JSON request");
+            return failure(OtpError::InvalidRequest);
         }
     };
 
     match req.action.as_str() {
         "get_otp" => execute_get_otp(&req, cfg),
-        _ => RetrievalOutcome {
-            ok: false,
-            code: None,
-            source: None,
-            message: OtpError::InvalidRequest.message().to_string(),
-        },
+        _ => {
+            eprintln!("native host: unknown action '{}'", req.action);
+            failure(OtpError::InvalidRequest)
+        }
     }
 }
 
@@ -110,24 +101,19 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
     let registry = match load_registry(&registry_path, cfg) {
         Ok(r) => r,
         Err(e) => {
-            return RetrievalOutcome {
-                ok: false,
-                code: None,
-                source: None,
-                message: e.message().to_string(),
-            };
+            eprintln!(
+                "native host: registry load failed at {registry_path}: {}",
+                e.message()
+            );
+            return failure(e);
         }
     };
 
     let merged = match collect_all_sources(&capped_req, cfg) {
         Ok(v) => v,
         Err(e) => {
-            return RetrievalOutcome {
-                ok: false,
-                code: None,
-                source: None,
-                message: e.message().to_string(),
-            };
+            eprintln!("native host: source collection failed: {}", e.message());
+            return failure(e);
         }
     };
 

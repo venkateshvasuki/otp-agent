@@ -53,8 +53,8 @@ if [[ -z "$EXTENSION_ID" ]]; then
   fi
 fi
 
-if ! [[ "$EXTENSION_ID" =~ ^[a-z]{32}$ ]]; then
-  echo "error: EXTENSION_ID must be 32 lowercase hex characters, got: $EXTENSION_ID"
+if ! [[ "$EXTENSION_ID" =~ ^[a-p]{32}$ ]]; then
+  echo "error: EXTENSION_ID must be 32 lowercase characters a–p, got: $EXTENSION_ID"
   exit 1
 fi
 

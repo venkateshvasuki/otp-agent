@@ -197,3 +197,40 @@ fn known_domain_returns_otp_code() {
     assert!(code.chars().all(|c| c.is_ascii_digit()));
     assert!(parsed["source"].is_string());
 }
+
+#[test]
+fn messages_unavailable_mail_succeeds() {
+    let request = serde_json::json!({
+        "action": "get_otp",
+        "domain": "accounts.example.com",
+        "max_age_seconds": 31_536_000,
+        "wait_seconds": 0,
+        "delivery_hint": null
+    })
+    .to_string();
+
+    let mut frame_buf = Vec::new();
+    write_frame(&mut frame_buf, &request, MAX_FRAME_SIZE).unwrap();
+
+    let mut reader = io::Cursor::new(frame_buf);
+    let mut writer = Vec::new();
+    let cfg = Config {
+        default_db_path: "/nonexistent/chat.db".to_string(),
+        ..fixture_config()
+    };
+
+    native::serve(&mut reader, &mut writer, &cfg);
+
+    let mut cursor = io::Cursor::new(&writer[..]);
+    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+        .expect("should read a frame")
+        .expect("frame should be Some");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&frame).expect("response must be valid JSON");
+    assert_eq!(parsed["ok"], true);
+    assert!(parsed["code"].is_string());
+    let code = parsed["code"].as_str().unwrap();
+    assert_eq!(code.len(), 6);
+    assert!(code.chars().all(|c| c.is_ascii_digit()));
+    assert!(parsed["source"].is_string());
+}
