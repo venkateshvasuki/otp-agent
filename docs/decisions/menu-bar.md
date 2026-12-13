@@ -20,13 +20,20 @@ sets the guiding constraint: keep the system small.
    `~/.config/otp-agent/status.json`, written atomically (write a uniquely
    named temp file in the same directory, then rename), created with mode
    `0600`, and read by the tray app on its refresh tick.
-3. **Writers and semantics.** The tray app probes source access itself on each
-   refresh — read-only checks against `chat.db` and the Mail store, new code
-   (no resident component is assumed). The native host records per-retrieval
-   status during each Chrome-initiated retrieval. Because no resident daemon
-   exists, "agent running / stopped" and "Chrome connection status" are
-   **last-observed states inferred from the file's freshness**, not live
-   process checks.
+3. **Writers and field ownership.** The tray app probes source access itself
+   on each refresh — read-only checks against `chat.db` and the Mail store,
+   new code — and owns the access-state fields plus its own probe timestamp.
+   The native host owns the per-retrieval metadata and a `host_last_seen_at`
+   timestamp, written during each Chrome-initiated retrieval. Gmail access
+   status is derived from config and OAuth token presence
+   (`ok`/`unavailable`/`not_configured`), with no network probe; VAS-73's
+   read-only Gmail reader refines it when it lands.
+4. **What freshness means.** Because no resident daemon exists, "agent running
+   / stopped" and "Chrome connection status" are derived from
+   `host_last_seen_at` freshness — not the file's own mtime, which the tray's
+   writes would keep fresh while the host is gone. Access state is derived
+   from the tray's probe timestamp. Staleness is judged per component, never
+   per file.
 
 ## Options considered
 
@@ -60,18 +67,26 @@ sets the guiding constraint: keep the system small.
 
 ## Failure modes
 
-- **Stale file**: if the writer dies, the file stops updating. The status JSON
-  carries a `written_at` timestamp; the app marks status "stale" beyond a fixed
-  threshold instead of showing it as current.
+- **Stale file**: staleness is judged per component. Access state goes "stale"
+  when the tray's probe timestamp passes the threshold; agent/Chrome rows go
+  "stopped"/"not seen" when `host_last_seen_at` passes the threshold. The
+  threshold is a `config.toml` value (repo precedent: the age cap), not a
+  hard-coded constant. If the file stops updating entirely, every row shows
+  stale.
 - **Torn reads**: a reader could see a half-written file. Writes go to a temp
   file in the same directory followed by `rename`, which is atomic on APFS; a
   reader either sees the old or the new file, never a mix. A corrupt or
   unparsable file is treated as "unknown", never guessed.
-- **Concurrent writers**: each write uses a **unique temp file name** (for
-  example pid- or counter-suffixed), so two writers cannot interleave into one
-  temp file and publish a torn snapshot; with unique names, last rename wins
-  and readers never observe a partial state — contention degrades freshness,
-  not correctness.
+- **Concurrent writers**: each write is a **read-merge-write** under a
+  **unique temp file name** (pid- or counter-suffixed): the writer reads the
+  current file, overwrites only the fields it owns (access state and probe
+  timestamp for the tray; retrieval metadata and `host_last_seen_at` for the
+  host), writes the unique temp file, and renames. So neither writer erases
+  the other's fields, two writers cannot interleave into one temp file, and
+  last rename wins on contention — readers never observe a partial state.
+- **Leftover temp files**: a killed or disk-full writer can leave its temp
+  file behind. Writers remove their temp on write failure; readers ignore
+  temp entries.
 - **Tray app crash**: the status file is unaffected; restarting the app
   re-reads it. No state lives in the app.
 - **Permission errors on `chat.db`/Mail**: the status writer records the failed
@@ -81,10 +96,10 @@ sets the guiding constraint: keep the system small.
 ## How OTP values stay out of the status channel
 
 - The status schema is a fixed set of fields: per-source access state (an enum
-  such as `ok`/`denied`/`unavailable`), agent running state, Chrome connection
-  state, per-source retrieval *metadata* (timestamp, candidate count, domain
-  name), and configured alias lists (domain names). **There is no field that
-  can hold an OTP**: no code, no message body, no sender text.
+  such as `ok`/`denied`/`unavailable`), the tray's probe timestamp,
+  `host_last_seen_at`, per-source retrieval *metadata* (timestamp, candidate
+  count, domain name), and configured alias lists (domain names). **There is
+  no field that can hold an OTP**: no code, no message body, no sender text.
 - Status is derived from access checks and retrieval bookkeeping (did the query
   run, did it succeed, how many candidates), never from candidate message
   content. The writer never parses OTP codes to produce status.
