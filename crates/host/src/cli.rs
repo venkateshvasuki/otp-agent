@@ -117,15 +117,26 @@ fn collect_msgs(args: &GetArgs, cfg: &Config) -> Result<Vec<RawMessage>, OtpErro
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
 
-            let res_msgs = messages::query_messages(&db, args.max_age_seconds, cfg);
-            let res_mail = mail::query_mail(&mail, args.max_age_seconds);
+            std::thread::scope(|s| {
+                let h_msgs = s.spawn(|| messages::query_messages(&db, args.max_age_seconds, cfg));
+                let h_mail = s.spawn(|| mail::query_mail(&mail, args.max_age_seconds));
 
-            match (res_msgs, res_mail) {
-                (Ok(ms), Ok(ml)) => Ok(ms.into_iter().chain(ml).collect()),
-                (Ok(ms), Err(_)) => Ok(ms),
-                (Err(_), Ok(ml)) => Ok(ml),
-                (Err(_), Err(_)) => Err(OtpError::NoMatchingOtp),
-            }
+                let res_msgs = match h_msgs.join() {
+                    Ok(r) => r,
+                    Err(_) => Err(OtpError::MessagesDbUnavailable),
+                };
+                let res_mail = match h_mail.join() {
+                    Ok(r) => r,
+                    Err(_) => Err(OtpError::MailUnavailable),
+                };
+
+                match (res_msgs, res_mail) {
+                    (Ok(ms), Ok(ml)) => Ok(ms.into_iter().chain(ml).collect()),
+                    (Ok(ms), Err(_)) => Ok(ms),
+                    (Err(_), Ok(ml)) => Ok(ml),
+                    (Err(_), Err(_)) => Err(OtpError::NoMatchingOtp),
+                }
+            })
         }
         _ => Err(OtpError::InvalidRequest),
     }
