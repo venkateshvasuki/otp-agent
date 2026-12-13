@@ -1,8 +1,18 @@
 use otp_core::config::Config;
-use otp_core::engine::retrieve;
+use otp_core::engine::{retrieve, SourceReader};
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RawMessage, Source};
+use otp_core::types::{OtpRequest, RawMessage, Source, TimeWindow};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+struct StaticReader {
+    msgs: Vec<RawMessage>,
+}
+
+impl SourceReader for StaticReader {
+    fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, otp_core::error::OtpError> {
+        Ok(self.msgs.clone())
+    }
+}
 
 fn now() -> i64 {
     SystemTime::now()
@@ -50,12 +60,9 @@ fn msg(source: Source, sender: &str, body: &str, age_secs: u64) -> RawMessage {
 fn unique_match_ok() {
     let c = cfg();
     let reg = registry(&c);
-    let outcome = retrieve(
-        &reg,
-        &req(300),
-        &[msg(Source::Sms, "Example Inc", "Your OTP is 123456", 5)],
-        &c,
-    );
+    let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP is 123456", 5)];
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("123456"));
     assert_eq!(outcome.source, Some(Source::Sms));
@@ -67,7 +74,8 @@ fn unique_match_ok() {
 fn no_candidate_returns_no_matching_otp() {
     let c = cfg();
     let reg = registry(&c);
-    let outcome = retrieve(&reg, &req(300), &[], &c);
+    let reader = StaticReader { msgs: vec![] };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "no_matching_otp");
     assert!(outcome.code.is_none());
@@ -79,17 +87,14 @@ fn no_candidate_returns_no_matching_otp() {
 fn two_distinct_codes_returns_ambiguous_otp() {
     let c = cfg();
     let reg = registry(&c);
-    let outcome = retrieve(
-        &reg,
-        &req(300),
-        &[msg(
-            Source::Sms,
-            "Example Inc",
-            "OTP: 123456 and also 654321",
-            5,
-        )],
-        &c,
-    );
+    let msgs = vec![msg(
+        Source::Sms,
+        "Example Inc",
+        "OTP: 123456 and also 654321",
+        5,
+    )];
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "ambiguous_otp");
 }
@@ -100,12 +105,9 @@ fn two_distinct_codes_returns_ambiguous_otp() {
 fn only_expired_returns_otp_expired() {
     let c = cfg();
     let reg = registry(&c);
-    let outcome = retrieve(
-        &reg,
-        &req(10),
-        &[msg(Source::Sms, "Example Inc", "Your OTP: 123456", 30)],
-        &c,
-    );
+    let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP: 123456", 30)];
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(10), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "otp_expired");
 }
@@ -116,12 +118,9 @@ fn only_expired_returns_otp_expired() {
 fn sender_outside_registry_no_match() {
     let c = cfg();
     let reg = registry(&c);
-    let outcome = retrieve(
-        &reg,
-        &req(300),
-        &[msg(Source::Sms, "Unknown Bank", "Your OTP is 123456", 5)],
-        &c,
-    );
+    let msgs = vec![msg(Source::Sms, "Unknown Bank", "Your OTP is 123456", 5)];
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "no_matching_otp");
 }

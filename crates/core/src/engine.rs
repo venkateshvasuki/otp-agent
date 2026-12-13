@@ -7,19 +7,28 @@ use crate::config::Config;
 use crate::error::OtpError;
 use crate::extract::extract_codes;
 use crate::registry::DomainRegistry;
-use crate::types::{OtpRequest, RawMessage, RetrievalOutcome, Source};
+use crate::types::{OtpRequest, RawMessage, RetrievalOutcome, Source, TimeWindow};
 use std::collections::HashSet;
 
-/// Runs the merge-and-match pipeline over source messages.
+/// A pluggable source of raw OTP messages.
 ///
-/// Applies all six candidate rules across the merged set:
-/// keyword extraction, domain binding, freshness filtering,
-/// deduplication by distinct code, and fail-closed classification.
-/// Returns exactly one code on success, or a structured error reason.
+/// Declared in `otp-core` so `otp-readers` can implement it
+/// without creating a circular dependency.
+pub trait SourceReader {
+    fn read(&self, window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError>;
+}
+
+/// Runs the merge-and-match pipeline over messages from source readers.
+///
+/// Calls each reader's `read`, collects the messages, then applies
+/// all six candidate rules across the merged set: keyword extraction,
+/// domain binding, freshness filtering, deduplication by distinct
+/// code, and fail-closed classification.  Returns exactly one code
+/// on success, or a structured error reason.
 pub fn retrieve(
     registry: &DomainRegistry,
     req: &OtpRequest,
-    msgs: &[RawMessage],
+    readers: &[&dyn SourceReader],
     cfg: &Config,
 ) -> RetrievalOutcome {
     let aliases = match registry.lookup(&req.domain) {
@@ -34,13 +43,51 @@ pub fn retrieve(
         }
     };
 
+    let window = TimeWindow {
+        max_age_seconds: req.max_age_seconds,
+        wait_seconds: req.wait_seconds,
+    };
+
+    let mut msgs: Vec<RawMessage> = Vec::new();
+    let mut any_ok = false;
+    let mut last_err: Option<OtpError> = None;
+
+    for reader in readers {
+        match reader.read(&window) {
+            Ok(mut batch) => {
+                any_ok = true;
+                msgs.append(&mut batch);
+            }
+            Err(e) => {
+                last_err = Some(e);
+            }
+        }
+    }
+
+    if !any_ok && !readers.is_empty() {
+        let msg = if readers.len() == 1 {
+            last_err
+                .as_ref()
+                .map(|e| e.message().to_string())
+                .unwrap_or_else(|| OtpError::MessagesDbUnavailable.message().to_string())
+        } else {
+            OtpError::MessagesDbUnavailable.message().to_string()
+        };
+        return RetrievalOutcome {
+            ok: false,
+            code: None,
+            source: None,
+            message: msg,
+        };
+    }
+
     let now = current_epoch();
     let mut fresh_codes: HashSet<String> = HashSet::new();
     let mut fresh_source: Option<Source> = None;
     let mut any_domain_match = false;
     let mut any_expired = false;
 
-    for msg in msgs {
+    for msg in &msgs {
         if !DomainRegistry::alias_matches(&msg.sender, aliases) {
             continue;
         }
@@ -120,6 +167,16 @@ mod tests {
     use crate::registry::DomainRegistry;
     use crate::types::{OtpRequest, RawMessage, Source};
 
+    struct StaticReader {
+        msgs: Vec<RawMessage>,
+    }
+
+    impl SourceReader for StaticReader {
+        fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
+            Ok(self.msgs.clone())
+        }
+    }
+
     fn test_cfg() -> Config {
         Config::default()
     }
@@ -165,7 +222,8 @@ mod tests {
         let reg = test_registry(&cfg);
         let req = test_request(300);
         let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP is 123456", 5)];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("123456"));
         assert_eq!(outcome.source, Some(Source::Sms));
@@ -183,7 +241,8 @@ mod tests {
             "Verification code: 888888",
             10,
         )];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("888888"));
         assert_eq!(outcome.source, Some(Source::Mail));
@@ -208,7 +267,8 @@ mod tests {
         let reg = test_registry(&cfg);
         let req = test_request(300);
         let msgs = vec![msg(Source::Sms, "Unknown Bank", "Your OTP is 123456", 5)];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
     }
@@ -224,7 +284,8 @@ mod tests {
             "Hello, here is 123456 for you",
             5,
         )];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
     }
@@ -242,7 +303,8 @@ mod tests {
             "OTP: 123456 and also 654321",
             5,
         )];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "ambiguous_otp");
     }
@@ -261,7 +323,8 @@ mod tests {
                 5,
             ),
         ];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "ambiguous_otp");
     }
@@ -274,7 +337,8 @@ mod tests {
         let reg = test_registry(&cfg);
         let req = test_request(10);
         let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP: 123456", 30)];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "otp_expired");
     }
@@ -293,7 +357,8 @@ mod tests {
             delivery_hint: None,
         };
         let msgs = vec![msg(Source::Sms, "Someone", "OTP: 123456", 5)];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "domain_not_configured");
     }
@@ -309,7 +374,8 @@ mod tests {
             msg(Source::Sms, "Example Inc", "OTP: 123456", 2),
             msg(Source::Mail, "no-reply@example.com", "OTP: 123456", 4),
         ];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("123456"));
     }
@@ -325,7 +391,8 @@ mod tests {
             msg(Source::Sms, "Example Inc", "OTP: 999999", 60),
             msg(Source::Mail, "no-reply@example.com", "OTP: 444444", 5),
         ];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("444444"));
     }
@@ -343,7 +410,8 @@ mod tests {
             "Security code: 777777",
             3,
         )];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("777777"));
     }

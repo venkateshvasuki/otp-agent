@@ -1,8 +1,19 @@
 use otp_core::config::Config;
-use otp_core::engine::retrieve;
+use otp_core::engine::{retrieve, SourceReader};
+use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RawMessage, Source};
+use otp_core::types::{OtpRequest, RawMessage, Source, TimeWindow};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+struct StaticReader {
+    msgs: Vec<RawMessage>,
+}
+
+impl SourceReader for StaticReader {
+    fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
+        Ok(self.msgs.clone())
+    }
+}
 
 fn now() -> i64 {
     SystemTime::now()
@@ -60,7 +71,8 @@ fn only_expired_across_sources_returns_otp_expired() {
             120,
         ),
     ];
-    let outcome = retrieve(&reg, &req(10), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(10), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "otp_expired");
 }
@@ -73,7 +85,8 @@ fn expired_matching_sender_fresh_non_matching_returns_expired() {
         msg(Source::Sms, "Example Inc", "OTP: 123456", 60),
         msg(Source::Sms, "Unrelated Sender", "Your code is 654321", 5),
     ];
-    let outcome = retrieve(&reg, &req(10), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(10), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "otp_expired");
 }

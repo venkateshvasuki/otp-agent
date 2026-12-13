@@ -9,11 +9,12 @@
 use std::io::{self, Read, Write};
 
 use otp_core::config::Config;
-use otp_core::engine;
+use otp_core::engine::{self, SourceReader};
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RawMessage, RetrievalOutcome};
-use otp_readers::{mail, messages};
+use otp_core::types::{OtpRequest, RetrievalOutcome};
+use otp_readers::mail::MailReader;
+use otp_readers::messages::MessagesReader;
 
 use crate::protocol;
 
@@ -114,15 +115,10 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
         }
     };
 
-    let merged = match collect_all_sources(&capped_req, cfg) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("native host: source collection failed: {}", e.message());
-            return failure(e);
-        }
-    };
+    let readers: Vec<Box<dyn SourceReader>> = build_readers(cfg);
+    let reader_refs: Vec<&dyn SourceReader> = readers.iter().map(|r| r.as_ref()).collect();
 
-    let mut outcome = engine::retrieve(&registry, &capped_req, &merged, cfg);
+    let mut outcome = engine::retrieve(&registry, &capped_req, &reader_refs, cfg);
 
     // Only retry when there are no matching messages at all — the code may
     // not have arrived yet.  Expired and ambiguous are final.
@@ -144,20 +140,8 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
             let sleep = backoff.min(remaining);
             std::thread::sleep(sleep);
 
-            let merged = match collect_all_sources(&capped_req, cfg) {
-                Ok(v) => v,
-                Err(e) => {
-                    eprintln!(
-                        "native host: domain {}: retry source collection failed: {}",
-                        capped_req.domain,
-                        e.message()
-                    );
-                    backoff = backoff.saturating_mul(2);
-                    continue;
-                }
-            };
             attempts += 1;
-            outcome = engine::retrieve(&registry, &capped_req, &merged, cfg);
+            outcome = engine::retrieve(&registry, &capped_req, &reader_refs, cfg);
 
             // Stop on anything other than "still no match".
             if outcome.message != OtpError::NoMatchingOtp.message() {
@@ -182,31 +166,13 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
     outcome
 }
 
-/// Query both sources concurrently; degrade on one failure.
-fn collect_all_sources(req: &OtpRequest, cfg: &Config) -> Result<Vec<RawMessage>, OtpError> {
+fn build_readers(cfg: &Config) -> Vec<Box<dyn SourceReader>> {
     let db_path = expand_path(&cfg.default_db_path);
     let mail_path = expand_path(&cfg.default_mail_path);
-
-    std::thread::scope(|s| {
-        let h_msgs = s.spawn(|| messages::query_messages(&db_path, req.max_age_seconds, cfg));
-        let h_mail = s.spawn(|| mail::query_mail(&mail_path, req.max_age_seconds));
-
-        let res_msgs = match h_msgs.join() {
-            Ok(r) => r,
-            Err(_) => Err(OtpError::MessagesDbUnavailable),
-        };
-        let res_mail = match h_mail.join() {
-            Ok(r) => r,
-            Err(_) => Err(OtpError::MailUnavailable),
-        };
-
-        match (res_msgs, res_mail) {
-            (Ok(ms), Ok(ml)) => Ok(ms.into_iter().chain(ml).collect()),
-            (Ok(ms), Err(_)) => Ok(ms),
-            (Err(_), Ok(ml)) => Ok(ml),
-            (Err(_), Err(_)) => Err(OtpError::MessagesDbUnavailable),
-        }
-    })
+    vec![
+        Box::new(MessagesReader::new(db_path, cfg.clone())) as Box<dyn SourceReader>,
+        Box::new(MailReader::new(mail_path)) as Box<dyn SourceReader>,
+    ]
 }
 
 /// Read and parse the registry file.

@@ -1,8 +1,19 @@
 use otp_core::config::Config;
-use otp_core::engine::retrieve;
+use otp_core::engine::{retrieve, SourceReader};
+use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RawMessage, Source};
+use otp_core::types::{OtpRequest, RawMessage, Source, TimeWindow};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+struct StaticReader {
+    msgs: Vec<RawMessage>,
+}
+
+impl SourceReader for StaticReader {
+    fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
+        Ok(self.msgs.clone())
+    }
+}
 
 fn now() -> i64 {
     SystemTime::now()
@@ -50,7 +61,7 @@ fn msg(source: Source, sender: &str, body: &str, age_secs: u64) -> RawMessage {
 fn cross_source_agreement_returns_one() {
     let c = cfg();
     let reg = registry(&c);
-    let merged = vec![
+    let msgs = vec![
         msg(Source::Sms, "Example Inc", "OTP: 123456", 5),
         msg(
             Source::Mail,
@@ -59,7 +70,8 @@ fn cross_source_agreement_returns_one() {
             10,
         ),
     ];
-    let outcome = retrieve(&reg, &req(300), &merged, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("123456"));
 }
@@ -70,7 +82,7 @@ fn cross_source_agreement_returns_one() {
 fn cross_source_conflict_returns_ambiguous() {
     let c = cfg();
     let reg = registry(&c);
-    let merged = vec![
+    let msgs = vec![
         msg(Source::Sms, "Example Inc", "OTP: 111111", 5),
         msg(
             Source::Mail,
@@ -79,7 +91,8 @@ fn cross_source_conflict_returns_ambiguous() {
             10,
         ),
     ];
-    let outcome = retrieve(&reg, &req(300), &merged, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "ambiguous_otp");
 }
@@ -96,7 +109,8 @@ fn mail_only_unique_match_returns_ok() {
         "Your security code is 888888",
         15,
     )];
-    let outcome = retrieve(&reg, &req(300), &merged, &c);
+    let reader = StaticReader { msgs: merged };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("888888"));
     assert_eq!(outcome.source, Some(Source::Mail));
@@ -109,7 +123,8 @@ fn messages_only_unique_match_returns_ok() {
     let c = cfg();
     let reg = registry(&c);
     let merged = vec![msg(Source::Sms, "Example Inc", "Your OTP is 123456", 5)];
-    let outcome = retrieve(&reg, &req(300), &merged, &c);
+    let reader = StaticReader { msgs: merged };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("123456"));
     assert_eq!(outcome.source, Some(Source::Sms));
@@ -121,7 +136,8 @@ fn messages_only_unique_match_returns_ok() {
 fn no_messages_from_either_source_returns_fail_closed() {
     let c = cfg();
     let reg = registry(&c);
-    let outcome = retrieve(&reg, &req(300), &[], &c);
+    let reader = StaticReader { msgs: vec![] };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "no_matching_otp");
 }
@@ -141,7 +157,8 @@ fn cross_source_same_code_from_both_sources_returns_one() {
             4,
         ),
     ];
-    let outcome = retrieve(&reg, &req(300), &merged, &c);
+    let reader = StaticReader { msgs: merged };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("123456"));
 }
@@ -161,7 +178,8 @@ fn cross_source_fresh_beats_expired() {
             5,
         ),
     ];
-    let outcome = retrieve(&reg, &req(10), &merged, &c);
+    let reader = StaticReader { msgs: merged };
+    let outcome = retrieve(&reg, &req(10), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("444444"));
 }

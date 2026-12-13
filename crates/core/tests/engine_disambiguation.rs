@@ -1,8 +1,19 @@
 use otp_core::config::Config;
-use otp_core::engine::retrieve;
+use otp_core::engine::{retrieve, SourceReader};
+use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RawMessage, Source};
+use otp_core::types::{OtpRequest, RawMessage, Source, TimeWindow};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+struct StaticReader {
+    msgs: Vec<RawMessage>,
+}
+
+impl SourceReader for StaticReader {
+    fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
+        Ok(self.msgs.clone())
+    }
+}
 
 fn now() -> i64 {
     SystemTime::now()
@@ -59,7 +70,8 @@ fn duplicate_messages_same_code_both_sources_returns_one() {
             10,
         ),
     ];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("123456"));
 }
@@ -72,7 +84,8 @@ fn duplicate_messages_same_code_same_source_returns_one() {
         msg(Source::Sms, "Example Inc", "OTP: 123456", 5),
         msg(Source::Sms, "Example Inc", "OTP: 123456", 5),
     ];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("123456"));
 }
@@ -87,7 +100,8 @@ fn same_code_twice_in_one_message_returns_one() {
         "OTP: 123456. Repeat: 123456",
         5,
     )];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("123456"));
 }
@@ -104,7 +118,8 @@ fn single_message_with_two_distinct_codes_returns_ambiguous() {
         "OTP: 123456 and also 654321",
         5,
     )];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "ambiguous_otp");
 }
@@ -122,7 +137,8 @@ fn two_messages_two_distinct_codes_returns_ambiguous() {
             5,
         ),
     ];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "ambiguous_otp");
 }
@@ -137,7 +153,8 @@ fn newer_code_from_non_matching_sender_ignored() {
         msg(Source::Sms, "Example Inc", "OTP: 123456", 30),
         msg(Source::Sms, "Unrelated Sender", "Your code is 654321", 5),
     ];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("123456"));
 }
@@ -155,7 +172,8 @@ fn newer_code_from_non_matching_email_sender_ignored() {
             5,
         ),
     ];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("123456"));
 }
@@ -170,7 +188,8 @@ fn only_non_matching_sender_returns_no_matching_otp() {
         "Your OTP is 123456",
         5,
     )];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "no_matching_otp");
 }
@@ -183,7 +202,8 @@ fn matching_sender_expired_non_matching_fresh_returns_expired() {
         msg(Source::Sms, "Example Inc", "OTP: 123456", 60),
         msg(Source::Sms, "Unrelated Sender", "Your code is 654321", 5),
     ];
-    let outcome = retrieve(&reg, &req(10), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(10), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "otp_expired");
 }
@@ -204,7 +224,8 @@ fn three_distinct_codes_returns_ambiguous() {
             5,
         ),
     ];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "ambiguous_otp");
 }
@@ -214,7 +235,8 @@ fn unique_match_returns_ok() {
     let c = cfg();
     let reg = registry(&c);
     let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP is 123456", 5)];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("123456"));
     assert_eq!(outcome.source, Some(Source::Sms));
@@ -224,7 +246,8 @@ fn unique_match_returns_ok() {
 fn no_messages_returns_no_matching_otp() {
     let c = cfg();
     let reg = registry(&c);
-    let outcome = retrieve(&reg, &req(300), &[], &c);
+    let reader = StaticReader { msgs: vec![] };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "no_matching_otp");
 }
@@ -241,7 +264,8 @@ fn domain_not_configured_returns_error() {
         delivery_hint: None,
     };
     let msgs = vec![msg(Source::Sms, "Someone", "OTP: 123456", 5)];
-    let outcome = retrieve(&reg, &r, &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &r, &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "domain_not_configured");
 }
@@ -251,7 +275,8 @@ fn only_expired_matching_messages_returns_otp_expired() {
     let c = cfg();
     let reg = registry(&c);
     let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP: 123456", 60)];
-    let outcome = retrieve(&reg, &req(10), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(10), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "otp_expired");
 }
@@ -269,7 +294,8 @@ fn cross_source_agreement_returns_one() {
             10,
         ),
     ];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("123456"));
 }
@@ -287,7 +313,8 @@ fn cross_source_conflict_returns_ambiguous() {
             10,
         ),
     ];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "ambiguous_otp");
 }
@@ -300,7 +327,8 @@ fn fresh_beats_expired_when_both_present() {
         msg(Source::Sms, "Example Inc", "OTP: 999999", 60),
         msg(Source::Mail, "no-reply@example.com", "OTP: 444444", 5),
     ];
-    let outcome = retrieve(&reg, &req(10), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(10), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("444444"));
 }
@@ -315,7 +343,8 @@ fn message_without_otp_keyword_returns_no_matching_otp() {
         "Hello, here is 123456 for you",
         5,
     )];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "no_matching_otp");
 }
@@ -330,7 +359,8 @@ fn subdomain_email_sender_matches_alias() {
         "Security code: 777777",
         3,
     )];
-    let outcome = retrieve(&reg, &req(300), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(300), &[&reader], &c);
     assert!(outcome.ok);
     assert_eq!(outcome.code.as_deref(), Some("777777"));
 }
