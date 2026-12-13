@@ -215,7 +215,47 @@ fn mail_folded_subject_header() {
     assert_eq!(msgs.len(), 1, "folded header message should parse");
 }
 
-// ── mtime fallback when Date: is missing ─────────────────────────────
+// ── regression: Date-header year must not leak into body ────────────
+
+#[test]
+fn mail_date_year_not_in_body() {
+    let store_root = std::env::temp_dir().join(format!("mail_noyear_{}", uuid()));
+    let msgs_dir = store_root.join("V10/mailbox/INBOX.mbox/Messages");
+    fs::create_dir_all(&msgs_dir).unwrap();
+
+    let now = Utc::now();
+    let date_str = now.format("%a, %d %b %Y %H:%M:%S %z").to_string();
+    let year_str = now.format("%Y").to_string();
+    let content = format!(
+        "From: bank@example.com\r\n\
+         Date: {date_str}\r\n\
+         Subject: Your OTP\r\n\
+         Message-ID: <noyear@example.com>\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\
+         \r\n\
+         Your verification code is 987654"
+    );
+    let emlx = format!("{}\r\n{}", content.len(), content);
+    fs::write(msgs_dir.join("1.emlx"), emlx).unwrap();
+
+    let msgs = mail::query_mail(&store_root.to_string_lossy(), 365 * 86400).unwrap();
+    assert_eq!(msgs.len(), 1, "expected one message");
+    let body = &msgs[0].body;
+
+    assert!(
+        body.contains("987654"),
+        "body must contain the real code, got: {body}"
+    );
+    assert!(
+        !body.contains(&year_str),
+        "Date-header year {year_str} must not leak into body: {body}"
+    );
+    // Also ensure the full RFC 2822 date string is absent.
+    assert!(
+        !body.contains(&date_str),
+        "full Date header line must not leak into body: {body}"
+    );
+}
 
 #[test]
 fn mail_missing_date_uses_mtime() {
