@@ -35,9 +35,9 @@ export function applyHostConfig(cfg) {
   }
 }
 
-/** Current non-OTP input types (a Set). */
+/** Current non-OTP input types (returns a copy). */
 export function nonOTPTypes() {
-  return _non_otp_types;
+  return new Set(_non_otp_types);
 }
 
 /** Current native timeout in ms. */
