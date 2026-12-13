@@ -191,10 +191,7 @@ pub fn execute_validate(args: &ValidateArgs, cfg: &Config) -> Result<(), String>
             eprintln!("registry at {path} is valid ({domain_count} domain(s))");
             Ok(())
         }
-        Err(e) => {
-            let msg = e.to_string();
-            Err(msg)
-        }
+        Err(e) => Err(e.to_string()),
     }
 }
 

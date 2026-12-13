@@ -71,23 +71,20 @@ fn build_line_map(toml_str: &str) -> std::collections::HashMap<String, usize> {
         let line_no = idx + 1;
         let trimmed = line.trim();
 
-        // Skip blank lines, comments, and the [domains] header itself
         if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "[domains]" {
             continue;
         }
 
-        // Domain key: either bare or quoted string before '='
         if let Some(domain_key) = extract_toml_key(trimmed) {
             current_domain = Some(domain_key.clone());
             map.insert(domain_key, line_no);
             continue;
         }
 
-        // Value line within an array: an alias string
         if let Some(current) = &current_domain {
             let stripped = trimmed.trim_start_matches(',').trim().trim_end_matches(',');
             if let Some(val) = strip_toml_string(stripped) {
-                // Also match array-bracket lines like "]", "[" — skip those
+                // A quoted "]" / "[" parses as a string but is never an alias.
                 if val != "]" && val != "[" {
                     map.insert(format!("{}:{}", current, val), line_no);
                 }
@@ -121,7 +118,6 @@ fn strip_toml_string(s: &str) -> Option<&str> {
     {
         return Some(&s[1..s.len() - 1]);
     }
-    // Bare string (no quotes)
     if !s.starts_with('"')
         && !s.starts_with('\'')
         && !s.contains('=')
