@@ -42,10 +42,6 @@ pub struct GetArgs {
     #[arg(long, value_name = "SECONDS", default_value = "180")]
     pub max_age_seconds: u64,
 
-    /// Wait window for retry/backoff when no match is found, in seconds.
-    #[arg(long, value_name = "SECONDS", default_value = "0")]
-    pub wait_seconds: u64,
-
     /// Path to chat.db (defaults to the config value or ~/Library/Messages/chat.db).
     #[arg(long, value_name = "PATH")]
     pub db_path: Option<String>,
@@ -86,7 +82,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         Err(e) => return failure(e),
     };
 
-    let merged = match collect_msgs(args, args.max_age_seconds, cfg) {
+    let merged = match collect_msgs(args, cfg) {
         Ok(v) => v,
         Err(e) => return failure(e),
     };
@@ -95,7 +91,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         action: "get_otp".to_string(),
         domain: args.domain.clone(),
         max_age_seconds: args.max_age_seconds,
-        wait_seconds: args.wait_seconds,
+        wait_seconds: 0,
         delivery_hint: None,
     };
 
@@ -107,11 +103,8 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
 /// For `--source all`, both readers run; if one fails, the other's results
 /// are used (degradation).  Only returns an error when both sources fail or
 /// the requested single source fails.
-fn collect_msgs(
-    args: &GetArgs,
-    max_age_seconds: u64,
-    cfg: &Config,
-) -> Result<Vec<RawMessage>, OtpError> {
+fn collect_msgs(args: &GetArgs, cfg: &Config) -> Result<Vec<RawMessage>, OtpError> {
+    let max_age_seconds = args.max_age_seconds;
     match args.source.as_str() {
         "messages" => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));

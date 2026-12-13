@@ -26,7 +26,6 @@ fn get_args(domain: &str) -> GetArgs {
         domain: domain.to_string(),
         source: "messages".to_string(),
         max_age_seconds: 365 * 86400,
-        wait_seconds: 0,
         db_path: Some(messages_db_path()),
         mail_path: None,
         registry: Some(registry_path()),

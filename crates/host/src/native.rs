@@ -131,6 +131,7 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
         let deadline =
             std::time::Instant::now() + std::time::Duration::from_secs(capped_req.wait_seconds);
         let mut backoff = std::time::Duration::from_secs(1);
+        let mut attempts: u32 = 0;
 
         loop {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
@@ -142,11 +143,16 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
 
             let merged = match collect_all_sources(&capped_req, cfg) {
                 Ok(v) => v,
-                Err(_) => {
+                Err(e) => {
+                    eprintln!(
+                        "native host: retry source collection failed: {}",
+                        e.message()
+                    );
                     backoff = backoff.saturating_mul(2);
                     continue;
                 }
             };
+            attempts += 1;
             outcome = engine::retrieve(&registry, &capped_req, &merged, cfg);
 
             // Stop on anything other than "still no match".
@@ -157,6 +163,9 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
         }
 
         // Window elapsed without a unique match.
+        eprintln!(
+            "native host: wait window elapsed after {attempts} retry attempt(s), returning timeout"
+        );
         return RetrievalOutcome {
             ok: false,
             code: None,
