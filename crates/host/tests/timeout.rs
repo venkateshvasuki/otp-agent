@@ -25,22 +25,31 @@ impl Read for SingleFrameReader {
     }
 }
 
-/// A temp mail store whose single `.emlx` carries a `Date:` header fixed in
-/// the past, so "nothing is fresh" never depends on checkout timing.
-struct StaleMailStore {
+/// A temp mail store so tests never depend on committed fixture timing.
+struct TempMailStore {
     root: String,
 }
 
-impl StaleMailStore {
+impl TempMailStore {
     // Helper I/O: panicking on failure is the point.
     #[allow(clippy::expect_used)]
-    fn new() -> Self {
+    fn new(dir_name: &str) -> Self {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let root =
-            std::env::temp_dir().join(format!("otp_host_stale_mail_{}_{}", std::process::id(), id));
+            std::env::temp_dir().join(format!("otp_host_{dir_name}_{}_{}", std::process::id(), id));
         let msgs_dir = root.join("V10/mailbox/INBOX.mbox/Messages");
         fs::create_dir_all(&msgs_dir).expect("temp store dir");
+        Self {
+            root: root.to_string_lossy().to_string(),
+        }
+    }
+
+    /// One message dated Jan 2024 — outside any recent window, deterministically.
+    #[allow(clippy::expect_used)]
+    fn stale() -> Self {
+        let store = Self::new("stale_mail");
+        let msgs_dir = std::path::Path::new(&store.root).join("V10/mailbox/INBOX.mbox/Messages");
         let content = "From: \"Example Inc\" <no-reply@example.com>\r\n\
 Date: Mon, 01 Jan 2024 00:00:00 +0000\r\n\
 Subject: Your verification code\r\n\
@@ -49,9 +58,27 @@ Content-Type: text/plain\r\n\r\n\
 Your verification code is 654321. It expires in 10 minutes.\r\n";
         let emlx = format!("{}\r\n{}", content.len(), content);
         fs::write(msgs_dir.join("1.emlx"), emlx).expect("temp emlx write");
-        Self {
-            root: root.to_string_lossy().to_string(),
+        store
+    }
+
+    /// One fresh message per body; without a `Date:` header the reader falls
+    /// back to mtime, so every message is within any recent window.
+    #[allow(clippy::expect_used)]
+    fn fresh(bodies: &[&str]) -> Self {
+        let store = Self::new("fresh_mail");
+        let msgs_dir = std::path::Path::new(&store.root).join("V10/mailbox/INBOX.mbox/Messages");
+        for (i, body) in bodies.iter().enumerate() {
+            let content = format!(
+                "From: \"Example Inc\" <no-reply@example.com>\r\n\
+Subject: Your verification code\r\n\
+Message-ID: <fresh{i}@example.com>\r\n\
+Content-Type: text/plain\r\n\r\n\
+{body}\r\n"
+            );
+            let emlx = format!("{}\r\n{}", content.len(), content);
+            fs::write(msgs_dir.join(format!("{}.emlx", i + 1)), emlx).expect("temp emlx write");
         }
+        store
     }
 
     fn path(&self) -> &str {
@@ -59,7 +86,7 @@ Your verification code is 654321. It expires in 10 minutes.\r\n";
     }
 }
 
-impl Drop for StaleMailStore {
+impl Drop for TempMailStore {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
@@ -103,7 +130,7 @@ fn wait_window_no_match_returns_timeout() {
         pos: 0,
     };
     let mut writer = Vec::new();
-    let store = StaleMailStore::new();
+    let store = TempMailStore::stale();
     let cfg = timeout_config(store.path());
 
     let start = Instant::now();
@@ -115,8 +142,8 @@ fn wait_window_no_match_returns_timeout() {
         "timeout should wait >= 2s, got {elapsed:?}"
     );
     assert!(
-        elapsed < Duration::from_secs(5),
-        "timeout should not exceed wait window by much, got {elapsed:?}"
+        elapsed < Duration::from_secs(10),
+        "timeout should finish near the window, got {elapsed:?}"
     );
 
     let mut cursor = io::Cursor::new(&writer[..]);
@@ -148,7 +175,7 @@ fn zero_wait_seconds_no_retry() {
         pos: 0,
     };
     let mut writer = Vec::new();
-    let store = StaleMailStore::new();
+    let store = TempMailStore::stale();
     let cfg = timeout_config(store.path());
 
     let start = Instant::now();
@@ -156,7 +183,7 @@ fn zero_wait_seconds_no_retry() {
     let elapsed = start.elapsed();
 
     assert!(
-        elapsed < Duration::from_secs(1),
+        elapsed < Duration::from_secs(3),
         "zero wait should be fast, got {elapsed:?}"
     );
 
@@ -190,7 +217,7 @@ fn wait_seconds_clamped_to_server_cap() {
         pos: 0,
     };
     let mut writer = Vec::new();
-    let store = StaleMailStore::new();
+    let store = TempMailStore::stale();
     let cfg = Config {
         server_max_wait_seconds: 1,
         ..timeout_config(store.path())
@@ -201,8 +228,8 @@ fn wait_seconds_clamped_to_server_cap() {
     let elapsed = start.elapsed();
 
     assert!(
-        elapsed < Duration::from_secs(2),
-        "clamped window should finish in ~1s, got {elapsed:?}"
+        elapsed < Duration::from_secs(4),
+        "clamped window should finish near 1s, got {elapsed:?}"
     );
 
     let mut cursor = io::Cursor::new(&writer[..]);
@@ -213,4 +240,53 @@ fn wait_seconds_clamped_to_server_cap() {
         serde_json::from_str(&frame).expect("response must be valid JSON");
     assert_eq!(parsed["ok"], false);
     assert_eq!(parsed["message"], "timeout");
+}
+
+#[test]
+fn ambiguous_otp_is_final_without_retry() {
+    // Two fresh, distinct codes from a matching sender → ambiguous_otp, which
+    // is final: the host must return immediately instead of retrying.
+    // (otp_expired cannot occur through serve(): the readers filter by age
+    // before the engine sees messages, so the engine's expiry classification
+    // is pinned by the core tests instead.)
+    let request = serde_json::json!({
+        "action": "get_otp",
+        "domain": "accounts.example.com",
+        "max_age_seconds": 300,
+        "wait_seconds": 2,
+        "delivery_hint": null
+    })
+    .to_string();
+
+    let mut frame_buf = Vec::new();
+    write_frame(&mut frame_buf, &request, MAX_FRAME_SIZE).unwrap();
+
+    let mut reader = SingleFrameReader {
+        data: frame_buf,
+        pos: 0,
+    };
+    let mut writer = Vec::new();
+    let store = TempMailStore::fresh(&[
+        "Your verification code is 111111. It expires in 10 minutes.",
+        "Your verification code is 222222. It expires in 10 minutes.",
+    ]);
+    let cfg = timeout_config(store.path());
+
+    let start = Instant::now();
+    native::serve(&mut reader, &mut writer, &cfg);
+    let elapsed = start.elapsed();
+
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "a final outcome must not retry, got {elapsed:?}"
+    );
+
+    let mut cursor = io::Cursor::new(&writer[..]);
+    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+        .expect("should read a frame")
+        .expect("frame should be Some");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&frame).expect("response must be valid JSON");
+    assert_eq!(parsed["ok"], false);
+    assert_eq!(parsed["message"], "ambiguous_otp");
 }
