@@ -75,6 +75,9 @@ non_otp_types = [
 
 native_timeout_ms = 30_000
 
+# Server-side cap on the OTP age the host forwards (design §5): 24 hours.
+server_max_age_seconds = 86_400
+
 default_mail_path = "~/Library/Mail"
 
 default_registry_path = "~/.config/otp-agent/domains.toml"

@@ -87,14 +87,12 @@ fn handle_request(payload: &str, cfg: &Config) -> RetrievalOutcome {
     }
 }
 
-/// Capped maximum age forwarded to source queries (24 hours).
-const SERVER_MAX_AGE_SECONDS: u64 = 86_400;
-
 /// Load the registry, query both sources, merge, and run the engine.
 fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
+    // Design §5: server-side cap regardless of what the extension requests.
     let mut capped_req = req.clone();
-    if capped_req.max_age_seconds > SERVER_MAX_AGE_SECONDS {
-        capped_req.max_age_seconds = SERVER_MAX_AGE_SECONDS;
+    if capped_req.max_age_seconds > cfg.server_max_age_seconds {
+        capped_req.max_age_seconds = cfg.server_max_age_seconds;
     }
     let registry_path = expand_path(&cfg.default_registry_path);
 

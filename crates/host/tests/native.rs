@@ -1,8 +1,50 @@
+use std::fs;
 use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use otp_core::config::Config;
 use otp_host::native;
 use otp_host::protocol::{read_frame, write_frame, MAX_FRAME_SIZE};
+
+/// A temp mail store whose `.emlx` mtime is "now".
+///
+/// The fixture `.emlx` has no `Date:` header, so the mail reader falls back
+/// to the file mtime; writing a copy at test time keeps retrieval tests
+/// inside the server-side age cap instead of riding the checkout's mtime.
+struct FreshMailStore {
+    root: String,
+}
+
+impl FreshMailStore {
+    // Helper I/O: panicking on failure is the point.
+    #[allow(clippy::expect_used)]
+    fn new() -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("otp_host_mail_test_{}_{}", std::process::id(), id));
+        let msgs_dir = root.join("V10/mailbox/INBOX.mbox/Messages");
+        fs::create_dir_all(&msgs_dir).expect("temp store dir");
+        fs::write(
+            msgs_dir.join("1.emlx"),
+            include_str!("fixtures/emlx/V10/mailbox/INBOX.mbox/Messages/1.emlx"),
+        )
+        .expect("temp emlx write");
+        Self {
+            root: root.to_string_lossy().to_string(),
+        }
+    }
+
+    fn path(&self) -> &str {
+        &self.root
+    }
+}
+
+impl Drop for FreshMailStore {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
 
 /// Reader that returns a partial length prefix then EOF.
 struct PartialPrefixReader {
@@ -178,9 +220,14 @@ fn known_domain_returns_otp_code() {
     let mut frame_buf = Vec::new();
     write_frame(&mut frame_buf, &request, MAX_FRAME_SIZE).unwrap();
 
+    let store = FreshMailStore::new();
+    let cfg = Config {
+        default_mail_path: store.path().to_string(),
+        ..fixture_config()
+    };
+
     let mut reader = io::Cursor::new(frame_buf);
     let mut writer = Vec::new();
-    let cfg = fixture_config();
 
     native::serve(&mut reader, &mut writer, &cfg);
 
@@ -199,6 +246,35 @@ fn known_domain_returns_otp_code() {
 }
 
 #[test]
+fn extension_bare_shape_parses_and_returns_code() {
+    // The extension sends only {action, domain}; serde defaults must carry
+    // the rest so the real client shape never dead-ends at invalid_request.
+    let request = r#"{"action":"get_otp","domain":"accounts.example.com"}"#;
+    let mut frame_buf = Vec::new();
+    write_frame(&mut frame_buf, request, MAX_FRAME_SIZE).unwrap();
+
+    let store = FreshMailStore::new();
+    let cfg = Config {
+        default_mail_path: store.path().to_string(),
+        ..fixture_config()
+    };
+
+    let mut reader = io::Cursor::new(frame_buf);
+    let mut writer = Vec::new();
+
+    native::serve(&mut reader, &mut writer, &cfg);
+
+    let mut cursor = io::Cursor::new(&writer[..]);
+    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+        .expect("should read a frame")
+        .expect("frame should be Some");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&frame).expect("response must be valid JSON");
+    assert_eq!(parsed["ok"], true);
+    assert!(parsed["code"].is_string());
+}
+
+#[test]
 fn messages_unavailable_mail_succeeds() {
     let request = serde_json::json!({
         "action": "get_otp",
@@ -212,12 +288,15 @@ fn messages_unavailable_mail_succeeds() {
     let mut frame_buf = Vec::new();
     write_frame(&mut frame_buf, &request, MAX_FRAME_SIZE).unwrap();
 
-    let mut reader = io::Cursor::new(frame_buf);
-    let mut writer = Vec::new();
+    let store = FreshMailStore::new();
     let cfg = Config {
         default_db_path: "/nonexistent/chat.db".to_string(),
+        default_mail_path: store.path().to_string(),
         ..fixture_config()
     };
+
+    let mut reader = io::Cursor::new(frame_buf);
+    let mut writer = Vec::new();
 
     native::serve(&mut reader, &mut writer, &cfg);
 
