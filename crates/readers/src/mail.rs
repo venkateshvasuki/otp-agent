@@ -9,14 +9,33 @@
 //! returns [`RawMessage`] items for the OTP extraction pipeline.
 
 use chrono::{DateTime, Utc};
+use otp_core::engine::SourceReader;
 use otp_core::error::OtpError;
-use otp_core::types::{RawMessage, Source};
+use otp_core::types::{RawMessage, Source, TimeWindow};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::mime;
 use crate::normalize;
+
+/// A reader that scans an Apple Mail store directory.
+pub struct MailReader {
+    store_root: String,
+}
+
+impl MailReader {
+    /// Creates a reader that scans `.emlx` files under the given store root.
+    pub fn new(store_root: String) -> Self {
+        Self { store_root }
+    }
+}
+
+impl SourceReader for MailReader {
+    fn read(&self, window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
+        query_mail(&self.store_root, window.max_age_seconds)
+    }
+}
 
 /// Scans a Mail store directory for `.emlx` files and returns raw messages
 /// received within `max_age_seconds` of now.

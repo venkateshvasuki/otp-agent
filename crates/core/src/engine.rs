@@ -7,19 +7,30 @@ use crate::config::Config;
 use crate::error::OtpError;
 use crate::extract::extract_codes;
 use crate::registry::DomainRegistry;
-use crate::types::{OtpRequest, RawMessage, RetrievalOutcome, Source};
+use crate::types::{OtpRequest, RawMessage, RetrievalOutcome, Source, TimeWindow};
 use std::collections::HashSet;
 
-/// Runs the merge-and-match pipeline over source messages.
+/// A pluggable source of raw OTP messages.
 ///
-/// Applies all six candidate rules across the merged set:
-/// keyword extraction, domain binding, freshness filtering,
-/// deduplication by distinct code, and fail-closed classification.
-/// Returns exactly one code on success, or a structured error reason.
+/// Declared in `otp-core` so `otp-readers` can implement it
+/// without creating a circular dependency.  Readers must be
+/// `Sync + Send` so the engine can query them concurrently.
+pub trait SourceReader: Sync + Send {
+    /// Read raw messages that fall within the given time window.
+    fn read(&self, window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError>;
+}
+
+/// Runs the merge-and-match pipeline over messages from source readers.
+///
+/// Calls each reader's `read`, collects the messages, then applies
+/// all six candidate rules across the merged set: keyword extraction,
+/// domain binding, freshness filtering, deduplication by distinct
+/// code, and fail-closed classification.  Returns exactly one code
+/// on success, or a structured error reason.
 pub fn retrieve(
     registry: &DomainRegistry,
     req: &OtpRequest,
-    msgs: &[RawMessage],
+    readers: &[&dyn SourceReader],
     cfg: &Config,
 ) -> RetrievalOutcome {
     let aliases = match registry.lookup(&req.domain) {
@@ -34,13 +45,53 @@ pub fn retrieve(
         }
     };
 
+    let window = TimeWindow {
+        max_age_seconds: req.max_age_seconds,
+        wait_seconds: req.wait_seconds,
+    };
+
+    let mut msgs: Vec<RawMessage> = Vec::new();
+
+    if !readers.is_empty() {
+        let results = read_sources(readers, &window);
+        let mut any_ok = false;
+        let mut last_err: Option<OtpError> = None;
+
+        for res in results {
+            match res {
+                Ok(mut batch) => {
+                    any_ok = true;
+                    msgs.append(&mut batch);
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                }
+            }
+        }
+
+        if !any_ok {
+            // One reader that failed always carries its own error; the folded
+            // message only applies when several readers failed.
+            let msg = match (readers.len(), last_err) {
+                (1, Some(e)) => e.message().to_string(),
+                _ => OtpError::MessagesDbUnavailable.message().to_string(),
+            };
+            return RetrievalOutcome {
+                ok: false,
+                code: None,
+                source: None,
+                message: msg,
+            };
+        }
+    }
+
     let now = current_epoch();
     let mut fresh_codes: HashSet<String> = HashSet::new();
     let mut fresh_source: Option<Source> = None;
     let mut any_domain_match = false;
     let mut any_expired = false;
 
-    for msg in msgs {
+    for msg in &msgs {
         if !DomainRegistry::alias_matches(&msg.sender, aliases) {
             continue;
         }
@@ -68,6 +119,26 @@ pub fn retrieve(
     }
 
     classify(fresh_codes, fresh_source, any_expired)
+}
+
+/// Query every reader concurrently, returning one result per reader.
+///
+/// A panicking reader is mapped to `MessagesDbUnavailable` so one
+/// panicking source degrades to the other instead of crashing the host.
+fn read_sources(
+    readers: &[&dyn SourceReader],
+    window: &TimeWindow,
+) -> Vec<Result<Vec<RawMessage>, OtpError>> {
+    std::thread::scope(|s| {
+        let handles: Vec<_> = readers
+            .iter()
+            .map(|r| s.spawn(move || r.read(window)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or(Err(OtpError::MessagesDbUnavailable)))
+            .collect()
+    })
 }
 
 fn classify(fresh: HashSet<String>, source: Option<Source>, any_expired: bool) -> RetrievalOutcome {
@@ -120,6 +191,16 @@ mod tests {
     use crate::registry::DomainRegistry;
     use crate::types::{OtpRequest, RawMessage, Source};
 
+    struct StaticReader {
+        msgs: Vec<RawMessage>,
+    }
+
+    impl SourceReader for StaticReader {
+        fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
+            Ok(self.msgs.clone())
+        }
+    }
+
     fn test_cfg() -> Config {
         Config::default()
     }
@@ -165,7 +246,8 @@ mod tests {
         let reg = test_registry(&cfg);
         let req = test_request(300);
         let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP is 123456", 5)];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("123456"));
         assert_eq!(outcome.source, Some(Source::Sms));
@@ -183,7 +265,8 @@ mod tests {
             "Verification code: 888888",
             10,
         )];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("888888"));
         assert_eq!(outcome.source, Some(Source::Mail));
@@ -196,7 +279,8 @@ mod tests {
         let cfg = test_cfg();
         let reg = test_registry(&cfg);
         let req = test_request(300);
-        let outcome = retrieve(&reg, &req, &[], &cfg);
+        let reader = StaticReader { msgs: vec![] };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
         assert!(outcome.code.is_none());
@@ -208,7 +292,8 @@ mod tests {
         let reg = test_registry(&cfg);
         let req = test_request(300);
         let msgs = vec![msg(Source::Sms, "Unknown Bank", "Your OTP is 123456", 5)];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
     }
@@ -224,7 +309,8 @@ mod tests {
             "Hello, here is 123456 for you",
             5,
         )];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
     }
@@ -242,7 +328,8 @@ mod tests {
             "OTP: 123456 and also 654321",
             5,
         )];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "ambiguous_otp");
     }
@@ -261,7 +348,8 @@ mod tests {
                 5,
             ),
         ];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "ambiguous_otp");
     }
@@ -274,7 +362,8 @@ mod tests {
         let reg = test_registry(&cfg);
         let req = test_request(10);
         let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP: 123456", 30)];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "otp_expired");
     }
@@ -293,7 +382,8 @@ mod tests {
             delivery_hint: None,
         };
         let msgs = vec![msg(Source::Sms, "Someone", "OTP: 123456", 5)];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "domain_not_configured");
     }
@@ -309,7 +399,8 @@ mod tests {
             msg(Source::Sms, "Example Inc", "OTP: 123456", 2),
             msg(Source::Mail, "no-reply@example.com", "OTP: 123456", 4),
         ];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("123456"));
     }
@@ -325,7 +416,8 @@ mod tests {
             msg(Source::Sms, "Example Inc", "OTP: 999999", 60),
             msg(Source::Mail, "no-reply@example.com", "OTP: 444444", 5),
         ];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("444444"));
     }
@@ -343,8 +435,93 @@ mod tests {
             "Security code: 777777",
             3,
         )];
-        let outcome = retrieve(&reg, &req, &msgs, &cfg);
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("777777"));
+    }
+
+    // ── reader error propagation ──
+
+    struct ErrReader(OtpError);
+
+    impl SourceReader for ErrReader {
+        fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
+            Err(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn single_reader_error_propagates() {
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
+        let req = test_request(300);
+        let reader = ErrReader(OtpError::MailUnavailable);
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "mail_unavailable");
+    }
+
+    #[test]
+    fn failed_reader_degraded_when_another_succeeds() {
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
+        let req = test_request(300);
+        let good = StaticReader {
+            msgs: vec![msg(
+                Source::Mail,
+                "no-reply@example.com",
+                "Verification code: 888888",
+                5,
+            )],
+        };
+        let bad = ErrReader(OtpError::MailUnavailable);
+        let readers: &[&dyn SourceReader] = &[&bad, &good];
+        let outcome = retrieve(&reg, &req, readers, &cfg);
+        assert!(outcome.ok);
+        assert_eq!(outcome.code.as_deref(), Some("888888"));
+    }
+
+    #[test]
+    fn two_error_readers_returns_messages_db_unavailable() {
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
+        let req = test_request(300);
+        let r1 = ErrReader(OtpError::MailUnavailable);
+        let r2 = ErrReader(OtpError::MailUnavailable);
+        let readers: &[&dyn SourceReader] = &[&r1, &r2];
+        let outcome = retrieve(&reg, &req, readers, &cfg);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "messages_db_unavailable");
+    }
+
+    // ── panicking reader degrades like a failed one ──
+
+    struct PanickingReader;
+
+    impl SourceReader for PanickingReader {
+        fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
+            panic!("simulated source panic");
+        }
+    }
+
+    #[test]
+    fn panicking_reader_degrades_to_other_source() {
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
+        let req = test_request(300);
+        let good = StaticReader {
+            msgs: vec![msg(
+                Source::Mail,
+                "no-reply@example.com",
+                "Verification code: 888888",
+                5,
+            )],
+        };
+        let bad = PanickingReader;
+        let readers: &[&dyn SourceReader] = &[&bad, &good];
+        let outcome = retrieve(&reg, &req, readers, &cfg);
+        assert!(outcome.ok);
+        assert_eq!(outcome.code.as_deref(), Some("888888"));
     }
 }

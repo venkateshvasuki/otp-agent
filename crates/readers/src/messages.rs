@@ -4,11 +4,31 @@
 
 use chrono::Utc;
 use otp_core::config::Config;
+use otp_core::engine::SourceReader;
 use otp_core::error::OtpError;
-use otp_core::types::{RawMessage, Source};
+use otp_core::types::{RawMessage, Source, TimeWindow};
 use rusqlite::OpenFlags;
 
 use crate::normalize;
+
+/// A reader that queries the Apple Messages database.
+pub struct MessagesReader {
+    db_path: String,
+    cfg: Config,
+}
+
+impl MessagesReader {
+    /// Creates a reader that queries `chat.db` at the given path.
+    pub fn new(db_path: String, cfg: Config) -> Self {
+        Self { db_path, cfg }
+    }
+}
+
+impl SourceReader for MessagesReader {
+    fn read(&self, window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
+        query_messages(&self.db_path, window.max_age_seconds, &self.cfg)
+    }
+}
 
 /// Queries recent inbound iMessage/SMS messages from `chat.db`.
 ///

@@ -9,11 +9,12 @@
 use std::io::{self, Read, Write};
 
 use otp_core::config::Config;
-use otp_core::engine;
+use otp_core::engine::{self, SourceReader};
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RawMessage, RetrievalOutcome};
-use otp_readers::{mail, messages};
+use otp_core::types::{OtpRequest, RetrievalOutcome};
+use otp_readers::mail::MailReader;
+use otp_readers::messages::MessagesReader;
 
 use crate::protocol;
 
@@ -114,20 +115,22 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
         }
     };
 
-    let merged = match collect_all_sources(&capped_req, cfg) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("native host: source collection failed: {}", e.message());
-            return failure(e);
-        }
-    };
+    let readers: Vec<Box<dyn SourceReader>> = build_readers(cfg);
+    let reader_refs: Vec<&dyn SourceReader> = readers.iter().map(|r| r.as_ref()).collect();
 
-    let mut outcome = engine::retrieve(&registry, &capped_req, &merged, cfg);
+    let mut outcome = engine::retrieve(&registry, &capped_req, &reader_refs, cfg);
 
-    // Only retry when there are no matching messages at all — the code may
-    // not have arrived yet.  Expired and ambiguous are final.
-    if outcome.message == OtpError::NoMatchingOtp.message() && capped_req.wait_seconds > 0 {
-        // An absurd window would overflow Instant addition; skip retry instead.
+    if !outcome.ok {
+        eprintln!(
+            "native host: domain {}: {}",
+            capped_req.domain, outcome.message
+        );
+    }
+
+    // Retry when no message arrived yet or the sources are transiently
+    // unavailable (chat.db lock, mail dir missing, etc.).  Expired and
+    // ambiguous codes are final and return immediately.
+    if is_retryable(&outcome) && capped_req.wait_seconds > 0 {
         let Some(deadline) = std::time::Instant::now()
             .checked_add(std::time::Duration::from_secs(capped_req.wait_seconds))
         else {
@@ -144,29 +147,21 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
             let sleep = backoff.min(remaining);
             std::thread::sleep(sleep);
 
-            let merged = match collect_all_sources(&capped_req, cfg) {
-                Ok(v) => v,
-                Err(e) => {
-                    eprintln!(
-                        "native host: domain {}: retry source collection failed: {}",
-                        capped_req.domain,
-                        e.message()
-                    );
-                    backoff = backoff.saturating_mul(2);
-                    continue;
-                }
-            };
             attempts += 1;
-            outcome = engine::retrieve(&registry, &capped_req, &merged, cfg);
+            outcome = engine::retrieve(&registry, &capped_req, &reader_refs, cfg);
 
-            // Stop on anything other than "still no match".
-            if outcome.message != OtpError::NoMatchingOtp.message() {
+            if sources_down(&outcome) {
+                eprintln!(
+                    "native host: domain {}: retry attempt {attempts} hit source failure: {}",
+                    capped_req.domain, outcome.message
+                );
+            }
+            if !is_retryable(&outcome) {
                 return outcome;
             }
             backoff = backoff.saturating_mul(2);
         }
 
-        // Window elapsed without a unique match.
         eprintln!(
             "native host: domain {}: wait window elapsed after {attempts} retry attempt(s), returning timeout",
             capped_req.domain
@@ -182,31 +177,31 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
     outcome
 }
 
-/// Query both sources concurrently; degrade on one failure.
-fn collect_all_sources(req: &OtpRequest, cfg: &Config) -> Result<Vec<RawMessage>, OtpError> {
+/// True when the outcome says the sources themselves were unavailable.
+///
+/// The `MailUnavailable`/`AccessDenied` arms are defensive: the native path
+/// always passes two readers, whose all-fail collapses to
+/// `messages_db_unavailable`; a future single-reader path would surface
+/// these directly.
+fn sources_down(outcome: &RetrievalOutcome) -> bool {
+    outcome.message == OtpError::MessagesDbUnavailable.message()
+        || outcome.message == OtpError::MailUnavailable.message()
+        || outcome.message == OtpError::AccessDenied.message()
+}
+
+/// True when the outcome justifies retrying — no match yet, or sources
+/// were temporarily unavailable (the OTP may simply not have arrived).
+fn is_retryable(outcome: &RetrievalOutcome) -> bool {
+    outcome.message == OtpError::NoMatchingOtp.message() || sources_down(outcome)
+}
+
+fn build_readers(cfg: &Config) -> Vec<Box<dyn SourceReader>> {
     let db_path = expand_path(&cfg.default_db_path);
     let mail_path = expand_path(&cfg.default_mail_path);
-
-    std::thread::scope(|s| {
-        let h_msgs = s.spawn(|| messages::query_messages(&db_path, req.max_age_seconds, cfg));
-        let h_mail = s.spawn(|| mail::query_mail(&mail_path, req.max_age_seconds));
-
-        let res_msgs = match h_msgs.join() {
-            Ok(r) => r,
-            Err(_) => Err(OtpError::MessagesDbUnavailable),
-        };
-        let res_mail = match h_mail.join() {
-            Ok(r) => r,
-            Err(_) => Err(OtpError::MailUnavailable),
-        };
-
-        match (res_msgs, res_mail) {
-            (Ok(ms), Ok(ml)) => Ok(ms.into_iter().chain(ml).collect()),
-            (Ok(ms), Err(_)) => Ok(ms),
-            (Err(_), Ok(ml)) => Ok(ml),
-            (Err(_), Err(_)) => Err(OtpError::MessagesDbUnavailable),
-        }
-    })
+    vec![
+        Box::new(MessagesReader::new(db_path, cfg.clone())) as Box<dyn SourceReader>,
+        Box::new(MailReader::new(mail_path)) as Box<dyn SourceReader>,
+    ]
 }
 
 /// Read and parse the registry file.
@@ -233,4 +228,41 @@ fn expand_path(path: &str) -> String {
         }
     }
     path.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outcome(message: &str) -> RetrievalOutcome {
+        RetrievalOutcome {
+            ok: false,
+            code: None,
+            source: None,
+            message: message.to_string(),
+        }
+    }
+
+    #[test]
+    fn no_match_and_source_failures_are_retryable() {
+        assert!(is_retryable(&outcome(OtpError::NoMatchingOtp.message())));
+        assert!(sources_down(&outcome(
+            OtpError::MessagesDbUnavailable.message()
+        )));
+        assert!(sources_down(&outcome(OtpError::MailUnavailable.message())));
+        assert!(sources_down(&outcome(OtpError::AccessDenied.message())));
+    }
+
+    #[test]
+    fn final_outcomes_are_not_retryable() {
+        for msg in [
+            OtpError::AmbiguousOtp.message(),
+            OtpError::OtpExpired.message(),
+            OtpError::DomainNotConfigured.message(),
+            OtpError::Timeout.message(),
+            OtpError::InvalidRequest.message(),
+        ] {
+            assert!(!is_retryable(&outcome(msg)), "{msg} must not retry");
+        }
+    }
 }

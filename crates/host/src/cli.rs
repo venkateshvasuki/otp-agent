@@ -5,11 +5,12 @@
 
 use clap::{Args, Parser, Subcommand};
 use otp_core::config::Config;
-use otp_core::engine;
+use otp_core::engine::{self, SourceReader};
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RawMessage, RetrievalOutcome};
-use otp_readers::{mail, messages};
+use otp_core::types::{OtpRequest, RetrievalOutcome};
+use otp_readers::mail::MailReader;
+use otp_readers::messages::MessagesReader;
 use std::io;
 
 /// CLI entry point for `otp-host`.
@@ -82,9 +83,24 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         Err(e) => return failure(e),
     };
 
-    let merged = match collect_msgs(args, cfg) {
-        Ok(v) => v,
-        Err(e) => return failure(e),
+    let readers: Vec<Box<dyn SourceReader>> = match args.source.as_str() {
+        "messages" => {
+            let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
+            vec![Box::new(MessagesReader::new(db, cfg.clone()))]
+        }
+        "mail" => {
+            let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
+            vec![Box::new(MailReader::new(mail))]
+        }
+        "all" => {
+            let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
+            let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
+            vec![
+                Box::new(MessagesReader::new(db, cfg.clone())) as Box<dyn SourceReader>,
+                Box::new(MailReader::new(mail)) as Box<dyn SourceReader>,
+            ]
+        }
+        _ => return failure(OtpError::InvalidRequest),
     };
 
     let req = OtpRequest {
@@ -95,52 +111,8 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         delivery_hint: None,
     };
 
-    engine::retrieve(&registry, &req, &merged, cfg)
-}
-
-/// Query the configured sources concurrently and merge results.
-///
-/// For `--source all`, both readers run; if one fails, the other's results
-/// are used (degradation).  Only returns an error when both sources fail or
-/// the requested single source fails.
-fn collect_msgs(args: &GetArgs, cfg: &Config) -> Result<Vec<RawMessage>, OtpError> {
-    let max_age_seconds = args.max_age_seconds;
-    match args.source.as_str() {
-        "messages" => {
-            let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
-            messages::query_messages(&db, max_age_seconds, cfg)
-        }
-        "mail" => {
-            let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
-            mail::query_mail(&mail, max_age_seconds)
-        }
-        "all" => {
-            let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
-            let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
-
-            std::thread::scope(|s| {
-                let h_msgs = s.spawn(|| messages::query_messages(&db, max_age_seconds, cfg));
-                let h_mail = s.spawn(|| mail::query_mail(&mail, max_age_seconds));
-
-                let res_msgs = match h_msgs.join() {
-                    Ok(r) => r,
-                    Err(_) => Err(OtpError::MessagesDbUnavailable),
-                };
-                let res_mail = match h_mail.join() {
-                    Ok(r) => r,
-                    Err(_) => Err(OtpError::MailUnavailable),
-                };
-
-                match (res_msgs, res_mail) {
-                    (Ok(ms), Ok(ml)) => Ok(ms.into_iter().chain(ml).collect()),
-                    (Ok(ms), Err(_)) => Ok(ms),
-                    (Err(_), Ok(ml)) => Ok(ml),
-                    (Err(_), Err(_)) => Err(OtpError::MessagesDbUnavailable),
-                }
-            })
-        }
-        _ => Err(OtpError::InvalidRequest),
-    }
+    let reader_refs: Vec<&dyn SourceReader> = readers.iter().map(|r| r.as_ref()).collect();
+    engine::retrieve(&registry, &req, &reader_refs, cfg)
 }
 
 /// Read and parse the registry file, mapping IO errors to catalog strings.

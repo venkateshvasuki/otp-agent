@@ -1,3 +1,6 @@
+mod common;
+
+use common::StaticReader;
 use otp_core::config::Config;
 use otp_core::engine::retrieve;
 use otp_core::registry::DomainRegistry;
@@ -60,7 +63,8 @@ fn only_expired_across_sources_returns_otp_expired() {
             120,
         ),
     ];
-    let outcome = retrieve(&reg, &req(10), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(10), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "otp_expired");
 }
@@ -73,7 +77,8 @@ fn expired_matching_sender_fresh_non_matching_returns_expired() {
         msg(Source::Sms, "Example Inc", "OTP: 123456", 60),
         msg(Source::Sms, "Unrelated Sender", "Your code is 654321", 5),
     ];
-    let outcome = retrieve(&reg, &req(10), &msgs, &c);
+    let reader = StaticReader { msgs };
+    let outcome = retrieve(&reg, &req(10), &[&reader], &c);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "otp_expired");
 }
