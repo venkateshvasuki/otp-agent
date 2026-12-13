@@ -91,7 +91,7 @@ fn get_unsupported_source_returns_invalid_request() {
 #[test]
 fn get_missing_registry_returns_invalid_request() {
     let mut args = get_args("accounts.example.com");
-    args.registry = Some("/nonexistent/path/registry.json".to_string());
+    args.registry = Some("/nonexistent/path/registry.toml".to_string());
     let cfg = Config::default();
     let outcome = execute_get(&args, &cfg);
 
@@ -102,7 +102,7 @@ fn get_missing_registry_returns_invalid_request() {
 #[test]
 fn get_malformed_registry_returns_invalid_request() {
     let mut args = get_args("accounts.example.com");
-    // Point to something that exists but is not valid JSON — the chat.db fixture file.
+    // Point to something that exists but is not valid TOML — the chat.db fixture file.
     args.registry = Some(messages_db_path());
     let cfg = Config::default();
     let outcome = execute_get(&args, &cfg);

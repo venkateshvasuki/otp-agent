@@ -264,9 +264,11 @@ mod tests {
     #[test]
     fn load_rejects_aliases_not_array() {
         let cfg = test_cfg();
-        let toml = r#"domains.x.com = "not-an-array"
+        let toml = r#"[domains]
+"x.com" = "not-an-array"
 "#;
-        assert!(DomainRegistry::load(toml, &cfg).is_err());
+        let err = DomainRegistry::load(toml, &cfg).unwrap_err();
+        assert!(matches!(err, RegistryError::InvalidShape(_)));
     }
 
     #[test]
@@ -299,7 +301,8 @@ mod tests {
     #[test]
     fn load_rejects_invalid_toml() {
         let cfg = test_cfg();
-        assert!(DomainRegistry::load("not toml [", &cfg).is_err());
+        let err = DomainRegistry::load("not toml [", &cfg).unwrap_err();
+        assert!(matches!(err, RegistryError::Malformed(_)));
     }
 
     // -- lookup -----------------------------------------------------------
