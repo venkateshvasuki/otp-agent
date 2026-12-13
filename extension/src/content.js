@@ -1,6 +1,7 @@
-import { detectOTPInputs } from "./detector.js";
+import { detectOTPInputs, detectOTPSplitGroups } from "./detector.js";
 import { requestOTP } from "./messaging.js";
 import { fillOTPField } from "./fill.js";
+import { fillSplitOTPGroup } from "./split.js";
 import { observeOTPFields } from "./observer.js";
 import { surfaceError, isAllowedScheme } from "./errors.js";
 
@@ -15,6 +16,14 @@ export async function tryAutofill() {
   // Defense-in-depth: manifest.json already restricts matches to http/https.
   if (!isAllowedScheme(window.location.protocol)) return;
 
+  // Split (per-character) OTP path: check before single-input path.
+  const splitGroups = detectOTPSplitGroups();
+  if (splitGroups.length > 0) {
+    await tryAutofillSplit(splitGroups);
+    return;
+  }
+
+  // Single-input path.
   const inputs = detectOTPInputs();
   if (inputs.length === 0) return;
 
@@ -48,6 +57,51 @@ export async function tryAutofill() {
   if (!validateOTPCode(response.code)) return;
 
   fillOTPField(firstEmpty, response.code);
+}
+
+/**
+ * Split-OTP request and fill path.
+ * Selects the first group with an empty box, requests a code, and fills
+ * each box left-to-right starting from the first empty.
+ * @param {HTMLInputElement[][]} groups
+ */
+async function tryAutofillSplit(groups) {
+  const group = groups[0];
+  const firstEmpty = group.find((el) => el.value === "");
+  if (!firstEmpty) return;
+
+  if (pending) return;
+
+  pending = window.location.href;
+  const requestHref = pending;
+
+  let response;
+  try {
+    response = await requestOTP(window.location.hostname);
+  } finally {
+    pending = null;
+  }
+
+  if (requestHref !== window.location.href) return;
+
+  if (!response || !response.ok) {
+    surfaceError(response);
+    return;
+  }
+
+  if (!firstEmpty.isConnected || firstEmpty.value !== "") return;
+
+  if (!validateOTPCode(response.code)) return;
+
+  // Re-detect the group so we fill the current DOM state.
+  const freshGroups = detectOTPSplitGroups();
+  if (freshGroups.length === 0) return;
+  const freshGroup = freshGroups[0];
+  const freshEmpty = freshGroup.find((el) => el.value === "");
+  if (!freshEmpty || !freshEmpty.isConnected) return;
+
+  const startIdx = freshGroup.indexOf(freshEmpty);
+  fillSplitOTPGroup(freshGroup.slice(startIdx), response.code);
 }
 
 /**
