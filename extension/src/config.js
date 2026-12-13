@@ -13,6 +13,8 @@ const DEFAULTS = Object.freeze({
     "color",
     "range",
   ]),
+  // Invariant: the extension races each request against native_timeout_ms,
+  // so that must stay above wait_seconds * 1000 plus collection margin.
   native_timeout_ms: 30_000,
   wait_seconds: 15,
 });
