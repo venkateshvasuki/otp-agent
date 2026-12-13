@@ -75,4 +75,6 @@ non_otp_types = [
 
 native_timeout_ms = 30_000
 
+default_mail_path = "~/Library/Mail"
+
 default_registry_path = "~/.config/otp-agent/domains.toml"

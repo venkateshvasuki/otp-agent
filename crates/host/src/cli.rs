@@ -1,16 +1,15 @@
 #![forbid(unsafe_code)]
 
 //! CLI argument parsing for the otp-host binary.
-//! Supports `otp-host get --domain <HOST> --source messages`.
-//! Mail and `all` sources arrive in a later ticket.
+//! Supports `otp-host get --domain <HOST> --source messages|mail|all`.
 
 use clap::{Args, Parser, Subcommand};
 use otp_core::config::Config;
 use otp_core::engine;
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RetrievalOutcome};
-use otp_readers::messages;
+use otp_core::types::{OtpRequest, RawMessage, RetrievalOutcome};
+use otp_readers::{mail, messages};
 use std::io;
 
 /// CLI entry point for `otp-host`.
@@ -35,8 +34,8 @@ pub struct GetArgs {
     #[arg(long, value_name = "HOST")]
     pub domain: String,
 
-    /// OTP source to query. Only "messages" is supported in this phase.
-    #[arg(long, value_name = "SOURCE", default_value = "messages")]
+    /// OTP source to query: "messages", "mail", or "all" (both concurrently).
+    #[arg(long, value_name = "SOURCE", default_value = "all")]
     pub source: String,
 
     /// Maximum age of messages to consider, in seconds.
@@ -46,6 +45,10 @@ pub struct GetArgs {
     /// Path to chat.db (defaults to the config value or ~/Library/Messages/chat.db).
     #[arg(long, value_name = "PATH")]
     pub db_path: Option<String>,
+
+    /// Path to the Mail store root (defaults to the config value or ~/Library/Mail).
+    #[arg(long, value_name = "PATH")]
+    pub mail_path: Option<String>,
 
     /// Path to the domain registry TOML file (defaults to the config value or ~/.config/otp-agent/domains.toml).
     #[arg(long, value_name = "PATH")]
@@ -66,13 +69,8 @@ fn failure(err: OtpError) -> RetrievalOutcome {
     }
 }
 
-/// Execute the `get` command: load registry, query source, run engine, return outcome.
+/// Execute the `get` command: load registry, query sources, merge, run engine.
 pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
-    if args.source != "messages" {
-        return failure(OtpError::InvalidRequest);
-    }
-
-    let db_path = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
     let registry_path = expand_path(
         args.registry
             .as_deref()
@@ -84,7 +82,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         Err(e) => return failure(e),
     };
 
-    let msgs = match messages::query_messages(&db_path, args.max_age_seconds, cfg) {
+    let merged = match collect_msgs(args, cfg) {
         Ok(v) => v,
         Err(e) => return failure(e),
     };
@@ -97,7 +95,51 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         delivery_hint: None,
     };
 
-    engine::retrieve(&registry, &req, &msgs, cfg)
+    engine::retrieve(&registry, &req, &merged, cfg)
+}
+
+/// Query the configured sources concurrently and merge results.
+///
+/// For `--source all`, both readers run; if one fails, the other's results
+/// are used (degradation).  Only returns an error when both sources fail or
+/// the requested single source fails.
+fn collect_msgs(args: &GetArgs, cfg: &Config) -> Result<Vec<RawMessage>, OtpError> {
+    match args.source.as_str() {
+        "messages" => {
+            let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
+            messages::query_messages(&db, args.max_age_seconds, cfg)
+        }
+        "mail" => {
+            let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
+            mail::query_mail(&mail, args.max_age_seconds)
+        }
+        "all" => {
+            let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
+            let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
+
+            std::thread::scope(|s| {
+                let h_msgs = s.spawn(|| messages::query_messages(&db, args.max_age_seconds, cfg));
+                let h_mail = s.spawn(|| mail::query_mail(&mail, args.max_age_seconds));
+
+                let res_msgs = match h_msgs.join() {
+                    Ok(r) => r,
+                    Err(_) => Err(OtpError::MessagesDbUnavailable),
+                };
+                let res_mail = match h_mail.join() {
+                    Ok(r) => r,
+                    Err(_) => Err(OtpError::MailUnavailable),
+                };
+
+                match (res_msgs, res_mail) {
+                    (Ok(ms), Ok(ml)) => Ok(ms.into_iter().chain(ml).collect()),
+                    (Ok(ms), Err(_)) => Ok(ms),
+                    (Err(_), Ok(ml)) => Ok(ml),
+                    (Err(_), Err(_)) => Err(OtpError::MessagesDbUnavailable),
+                }
+            })
+        }
+        _ => Err(OtpError::InvalidRequest),
+    }
 }
 
 /// Read and parse the registry file, mapping IO errors to catalog strings.

@@ -15,6 +15,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::mime;
 use crate::normalize;
 
 /// Scans a Mail store directory for `.emlx` files and returns raw messages
@@ -68,11 +69,16 @@ pub fn query_mail(store_root: &str, max_age_seconds: u64) -> Result<Vec<RawMessa
 
         let sender = normalize::sender_id(&extract_addr(&msg.from));
 
+        let body = match mime::decode_body(&msg.raw) {
+            Some(b) => b,
+            None => continue,
+        };
+
         messages.push(RawMessage {
             source: Source::Mail,
             sender,
             received_at,
-            body: String::from_utf8_lossy(&msg.raw).into_owned(),
+            body,
         });
     }
 

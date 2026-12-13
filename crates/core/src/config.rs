@@ -36,6 +36,8 @@ pub struct Config {
     #[serde(default)]
     pub default_db_path: String,
     #[serde(default)]
+    pub default_mail_path: String,
+    #[serde(default)]
     pub default_registry_path: String,
 }
 
@@ -129,6 +131,9 @@ fn merge(base: &mut Config, user: Config) {
     if !user.default_db_path.is_empty() {
         base.default_db_path = user.default_db_path;
     }
+    if !user.default_mail_path.is_empty() {
+        base.default_mail_path = user.default_mail_path;
+    }
     if !user.default_registry_path.is_empty() {
         base.default_registry_path = user.default_registry_path;
     }
@@ -171,6 +176,7 @@ mod tests {
         assert_eq!(cfg.max_frame_size, 1_048_576);
         assert_eq!(cfg.native_timeout_ms, 30_000);
         assert!(cfg.default_db_path.contains("chat.db"));
+        assert!(cfg.default_mail_path.contains("Mail"));
         assert!(cfg.default_registry_path.contains("domains.toml"));
     }
 }
