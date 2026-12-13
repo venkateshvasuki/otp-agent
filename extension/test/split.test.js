@@ -250,23 +250,18 @@ describe("fillSplitOTPGroup", () => {
     expect(submitSpy).not.toHaveBeenCalled();
   });
 
-  it("drops trailing digits when code is longer than the group", () => {
-    fillSplitOTPGroup(boxes, "12345678");
+  it("returns false and fills nothing when code is longer than the group", () => {
+    const result = fillSplitOTPGroup(boxes, "12345678");
 
-    expect(boxes[0].value).toBe("1");
-    expect(boxes[5].value).toBe("6");
-    // No crash, no overflow.
+    expect(result).toBe(false);
+    expect(boxes.every((b) => b.value === "")).toBe(true);
   });
 
-  it("fills only as many boxes as code length when code is shorter", () => {
-    fillSplitOTPGroup(boxes, "12");
+  it("returns false and fills nothing when code is shorter than the group", () => {
+    const result = fillSplitOTPGroup(boxes, "12");
 
-    expect(boxes[0].value).toBe("1");
-    expect(boxes[1].value).toBe("2");
-    expect(boxes[2].value).toBe("");
-    expect(boxes[3].value).toBe("");
-    expect(boxes[4].value).toBe("");
-    expect(boxes[5].value).toBe("");
+    expect(result).toBe(false);
+    expect(boxes.every((b) => b.value === "")).toBe(true);
   });
 
   it("moves focus to the next box after filling each digit", () => {
@@ -276,18 +271,28 @@ describe("fillSplitOTPGroup", () => {
     expect(document.activeElement).toBe(boxes[5]);
   });
 
-  it("fills from a mid-group start index", () => {
-    // Simulate partial fill: boxes 0 and 1 already filled externally
+  it("returns true after a successful exact-length fill", () => {
+    const result = fillSplitOTPGroup(boxes, "123456");
+
+    expect(result).toBe(true);
+    expect(boxes[0].value).toBe("1");
+    expect(boxes[5].value).toBe("6");
+  });
+
+  it("returns false when called with a sliced (shortened) box array", () => {
     boxes[0].value = "1";
     boxes[1].value = "2";
 
-    fillSplitOTPGroup(boxes.slice(2), "3456");
+    // The production caller passes the full group and the full code,
+    // never a sliced array.  This test asserts the new fail-closed
+    // contract: mismatched lengths abort.
+    const result = fillSplitOTPGroup(boxes.slice(2), "123456");
 
-    expect(boxes[0].value).toBe("1");
-    expect(boxes[1].value).toBe("2");
-    expect(boxes[2].value).toBe("3");
-    expect(boxes[3].value).toBe("4");
-    expect(boxes[4].value).toBe("5");
-    expect(boxes[5].value).toBe("6");
+    expect(result).toBe(false);
+    // No boxes beyond the already-filled ones were touched.
+    expect(boxes[2].value).toBe("");
+    expect(boxes[3].value).toBe("");
+    expect(boxes[4].value).toBe("");
+    expect(boxes[5].value).toBe("");
   });
 });
