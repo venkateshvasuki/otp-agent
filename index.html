@@ -284,20 +284,10 @@ file. The reader scans mailboxes in <strong>read-only file mode</strong>.</p>
 <p>This is the highest-risk area for false fills, so it is deliberately strict.</p>
 <p><strong>Configuration:</strong> a user-editable domain registry mapping hostnames to known
 sender/brand aliases:</p>
-<pre><code>{
-  "domains": {
-    "accounts.example.com": [
-      "Example",
-      "EXAMPLE",
-      "example.com"
-    ],
-    "login.example.org": [
-      "Example Org",
-      "EXORG",
-      "example.org"
-    ]
-  }
-}</code></pre>
+<pre><code>[domains]
+"accounts.example.com" = ["Example", "EXAMPLE", "example.com"]
+"login.example.org" = ["Example Org", "EXORG", "example.org"]
+</code></pre>
 <p><strong>Matching rules:</strong></p>
 <ol>
   <li>Obtain the hostname from the active browser tab (top-level frame).</li>

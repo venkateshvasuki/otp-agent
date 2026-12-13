@@ -195,21 +195,10 @@ This is the highest-risk area for false fills, so it is deliberately strict.
 
 **Configuration:** a user-editable domain registry mapping hostnames to known sender/brand aliases:
 
-```json
-{
-  "domains": {
-    "accounts.example.com": [
-      "Example",
-      "EXAMPLE",
-      "example.com"
-    ],
-    "login.example.org": [
-      "Example Org",
-      "EXORG",
-      "example.org"
-    ]
-  }
-}
+```toml
+[domains]
+"accounts.example.com" = ["Example", "EXAMPLE", "example.com"]
+"login.example.org" = ["Example Org", "EXORG", "example.org"]
 ```
 
 **Matching rules:**
