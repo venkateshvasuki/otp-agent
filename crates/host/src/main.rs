@@ -47,5 +47,25 @@ fn main() {
                 }
             }
         }
+        otp_host::cli::Command::Registry(args) => {
+            let cfg = match Config::load() {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("config error: {e}");
+                    std::process::exit(2);
+                }
+            };
+            match args.action {
+                otp_host::cli::RegistryAction::Validate(validate_args) => {
+                    match otp_host::cli::execute_validate(&validate_args, &cfg) {
+                        Ok(()) => {}
+                        Err(msg) => {
+                            eprintln!("{msg}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -43,3 +43,58 @@ docs/tla/     … TLA+ spec and config
 scripts/      … tlc.sh runner
 extension/    … Chrome MV3 extension (separate ticket)
 ```
+
+## Domain Registry
+
+The domain registry maps website hostnames to sender and brand aliases. The agent uses
+it to decide whether a message or email came from the right sender for a given website.
+
+### Format
+
+The registry is a TOML file (default `~/.config/otp-agent/domains.toml`).
+An example lives at `example.domains.json`.
+
+```toml
+[domains]
+"accounts.example.com" = ["Example Inc", "example.com"]
+"login.example.org" = ["Example Org", "example.org"]
+```
+
+- **Keys** are hostnames (normalized: lowercase, no port, no trailing dot).
+- **Values** are arrays of alias strings. Every domain needs at least one alias.
+- Alias strings are matched case-insensitively.
+
+### Matching rules
+
+**Email senders** (`noreply@example.com`): the `From:` domain is extracted and matched
+against each alias. A match succeeds when the domain equals an alias exactly, or when it
+is a dot-boundary subdomain of an alias (e.g. `mail.example.com` matches alias `example.com`).
+
+**SMS senders** (`Example Security`): the sender ID is matched by case-insensitive
+containment against each alias.
+
+**Explicit association required.** When the sender does not itself contain the website
+domain, an explicit domain-to-sender alias entry is required. Without one, the sender
+will not match.
+
+### Broad-alias rejection
+
+The following words (and their case variants) are reserved and cannot be used as
+aliases because they appear in too many unrelated messages:
+
+`code`, `login`, `verify`, `otp`, `password`, `pin`, `auth`, `signin`,
+`signup`, `register`, `secure`, `security`, `confirm`, `account`, `access`,
+`unlock`, `reset`
+
+The agent rejects any registry that contains a broad alias on load.
+
+### Validation
+
+Validate a registry file before use:
+
+```shell
+# The binary is built as otp-agent-host
+cargo run --bin otp-agent-host -- registry validate ~/.config/otp-agent/domains.toml
+```
+
+Load errors are reported with approximate line numbers.

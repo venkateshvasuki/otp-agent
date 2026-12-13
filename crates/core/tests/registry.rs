@@ -138,7 +138,7 @@ fn load_rejects_code_alias() {
 "x.com" = ["code"]
 "#;
     let err = DomainRegistry::load(toml, &cfg()).unwrap_err();
-    assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
+    assert!(matches!(err, RegistryError::BroadAliasRejected { .. }));
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn load_rejects_login_alias() {
 "x.com" = ["login"]
 "#;
     let err = DomainRegistry::load(toml, &cfg()).unwrap_err();
-    assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
+    assert!(matches!(err, RegistryError::BroadAliasRejected { .. }));
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn load_rejects_verify_alias() {
 "x.com" = ["verify"]
 "#;
     let err = DomainRegistry::load(toml, &cfg()).unwrap_err();
-    assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
+    assert!(matches!(err, RegistryError::BroadAliasRejected { .. }));
 }
 
 // -- non-email sender matching --------------------------------------------
@@ -192,7 +192,7 @@ fn empty_aliases_rejected() {
 "x.com" = []
 "#;
     let err = DomainRegistry::load(toml, &cfg()).unwrap_err();
-    assert!(matches!(err, RegistryError::InvalidShape(_)));
+    assert!(matches!(err, RegistryError::InvalidShape { .. }));
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn load_rejects_non_string_alias_in_array() {
 "x.com" = ["Example", 5]
 "#;
     let err = DomainRegistry::load(toml, &cfg()).unwrap_err();
-    assert!(matches!(err, RegistryError::InvalidShape(_)));
+    assert!(matches!(err, RegistryError::InvalidShape { .. }));
 }
 
 #[test]

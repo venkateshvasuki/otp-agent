@@ -25,6 +25,30 @@ pub struct Cli {
 pub enum Command {
     /// Retrieve an OTP for the given domain and print the result as JSON.
     Get(GetArgs),
+    /// Validate or inspect the domain registry.
+    Registry(RegistryArgs),
+}
+
+/// Arguments for the `registry` subcommand.
+#[derive(Debug, Args)]
+pub struct RegistryArgs {
+    #[command(subcommand)]
+    pub action: RegistryAction,
+}
+
+/// Registry sub-subcommands.
+#[derive(Debug, Subcommand)]
+pub enum RegistryAction {
+    /// Validate a domain registry file and report errors with line numbers.
+    Validate(ValidateArgs),
+}
+
+/// Arguments for the `registry validate` subcommand.
+#[derive(Debug, Args)]
+pub struct ValidateArgs {
+    /// Path to the domain registry file (TOML).
+    #[arg(value_name = "PATH")]
+    pub path: String,
 }
 
 /// Arguments for the `get` subcommand.
@@ -151,6 +175,27 @@ fn load_registry_file(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpErr
     })?;
 
     DomainRegistry::load(&toml_str, cfg).map_err(|_| OtpError::InvalidRequest)
+}
+
+/// Execute the `registry validate` command: load and validate a registry file,
+/// printing errors with line numbers to stderr.
+pub fn execute_validate(args: &ValidateArgs, cfg: &Config) -> Result<(), String> {
+    let path = expand_path(&args.path);
+
+    let toml_str =
+        std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path))?;
+
+    match DomainRegistry::load(&toml_str, cfg) {
+        Ok(reg) => {
+            let domain_count = reg.len();
+            eprintln!("registry at {path} is valid ({domain_count} domain(s))");
+            Ok(())
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            Err(msg)
+        }
+    }
 }
 
 /// Expand a leading `~/` to the user's home directory.
