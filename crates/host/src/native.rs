@@ -114,7 +114,6 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
         }
     };
 
-    // First attempt.
     let merged = match collect_all_sources(&capped_req, cfg) {
         Ok(v) => v,
         Err(e) => {
@@ -128,8 +127,12 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
     // Only retry when there are no matching messages at all — the code may
     // not have arrived yet.  Expired and ambiguous are final.
     if outcome.message == OtpError::NoMatchingOtp.message() && capped_req.wait_seconds > 0 {
-        let deadline =
-            std::time::Instant::now() + std::time::Duration::from_secs(capped_req.wait_seconds);
+        // An absurd window would overflow Instant addition; skip retry instead.
+        let Some(deadline) = std::time::Instant::now()
+            .checked_add(std::time::Duration::from_secs(capped_req.wait_seconds))
+        else {
+            return outcome;
+        };
         let mut backoff = std::time::Duration::from_secs(1);
         let mut attempts: u32 = 0;
 
@@ -145,7 +148,8 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
                 Ok(v) => v,
                 Err(e) => {
                     eprintln!(
-                        "native host: retry source collection failed: {}",
+                        "native host: domain {}: retry source collection failed: {}",
+                        capped_req.domain,
                         e.message()
                     );
                     backoff = backoff.saturating_mul(2);
@@ -164,7 +168,8 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
 
         // Window elapsed without a unique match.
         eprintln!(
-            "native host: wait window elapsed after {attempts} retry attempt(s), returning timeout"
+            "native host: domain {}: wait window elapsed after {attempts} retry attempt(s), returning timeout",
+            capped_req.domain
         );
         return RetrievalOutcome {
             ok: false,
