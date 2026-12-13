@@ -70,13 +70,11 @@ pub fn retrieve(
         }
 
         if !any_ok {
-            let msg = if readers.len() == 1 {
-                last_err
-                    .as_ref()
-                    .map(|e| e.message().to_string())
-                    .unwrap_or_else(|| OtpError::MessagesDbUnavailable.message().to_string())
-            } else {
-                OtpError::MessagesDbUnavailable.message().to_string()
+            // One reader that failed always carries its own error; the folded
+            // message only applies when several readers failed.
+            let msg = match (readers.len(), last_err) {
+                (1, Some(e)) => e.message().to_string(),
+                _ => OtpError::MessagesDbUnavailable.message().to_string(),
             };
             return RetrievalOutcome {
                 ok: false,
@@ -281,7 +279,8 @@ mod tests {
         let cfg = test_cfg();
         let reg = test_registry(&cfg);
         let req = test_request(300);
-        let outcome = retrieve(&reg, &req, &[], &cfg);
+        let reader = StaticReader { msgs: vec![] };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
         assert!(outcome.code.is_none());
