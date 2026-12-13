@@ -71,7 +71,12 @@ fn build_line_map(toml_str: &str) -> std::collections::HashMap<String, usize> {
         let line_no = idx + 1;
         let trimmed = line.trim();
 
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "[domains]" {
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        // Any table header ends the current domain's value context.
+        if trimmed.starts_with('[') {
+            current_domain = None;
             continue;
         }
 
@@ -130,6 +135,68 @@ fn strip_toml_string(s: &str) -> Option<&str> {
     None
 }
 
+/// Validate one `[domains]` entry and return its normalized aliases.
+fn load_entry(
+    key: &str,
+    val: &toml::Value,
+    line_map: &HashMap<String, usize>,
+    cfg: &Config,
+) -> Result<Vec<String>, RegistryError> {
+    let key_line = line_map.get(key).copied();
+
+    let aliases = val.as_array().ok_or_else(|| RegistryError::InvalidShape {
+        msg: format!("aliases for '{key}' must be an array"),
+        line: key_line,
+    })?;
+
+    let mut normalized_aliases: Vec<String> = Vec::new();
+    for alias in aliases {
+        let alias_str = alias.as_str().ok_or_else(|| RegistryError::InvalidShape {
+            msg: "alias must be a string".into(),
+            line: key_line,
+        })?;
+
+        let alias_trimmed = alias_str.trim();
+        if alias_trimmed.is_empty() {
+            return Err(RegistryError::InvalidShape {
+                msg: "alias must not be empty or whitespace".into(),
+                line: key_line,
+            });
+        }
+
+        let alias_lower = alias_trimmed.to_lowercase();
+
+        if cfg.broad_aliases.iter().any(|a| a == &alias_lower) {
+            let alias_line = line_map
+                .get(&format!("{}:{}", key, alias_trimmed))
+                .copied()
+                .or(key_line);
+            return Err(RegistryError::BroadAliasRejected {
+                alias: alias_trimmed.to_string(),
+                line: alias_line,
+            });
+        }
+
+        normalized_aliases.push(alias_lower);
+    }
+
+    if normalized_aliases.is_empty() {
+        return Err(RegistryError::InvalidShape {
+            msg: format!("domain '{key}' has no aliases"),
+            line: key_line,
+        });
+    }
+
+    if normalize_host(key).is_empty() {
+        return Err(RegistryError::InvalidShape {
+            msg: format!("domain key '{key}' normalizes to empty"),
+            line: key_line,
+        });
+    }
+
+    Ok(normalized_aliases)
+}
+
 /// A user-editable mapping from website hostnames to sender aliases.
 #[derive(Debug, Clone, Default)]
 pub struct DomainRegistry {
@@ -163,60 +230,8 @@ impl DomainRegistry {
         let mut domains: HashMap<String, Vec<String>> = HashMap::new();
 
         for (key, val) in domains_obj {
-            let key_line = line_map.get(key.as_str()).copied();
-            let normalized_key = normalize_host(key);
-
-            let aliases = val.as_array().ok_or_else(|| RegistryError::InvalidShape {
-                msg: format!("aliases for '{key}' must be an array"),
-                line: key_line,
-            })?;
-
-            let mut normalized_aliases: Vec<String> = Vec::new();
-            for alias in aliases {
-                let alias_str = alias.as_str().ok_or_else(|| RegistryError::InvalidShape {
-                    msg: "alias must be a string".into(),
-                    line: key_line,
-                })?;
-
-                let alias_trimmed = alias_str.trim();
-                if alias_trimmed.is_empty() {
-                    return Err(RegistryError::InvalidShape {
-                        msg: "alias must not be empty or whitespace".into(),
-                        line: key_line,
-                    });
-                }
-
-                let alias_lower = alias_trimmed.to_lowercase();
-
-                if cfg.broad_aliases.iter().any(|a| a == &alias_lower) {
-                    let alias_line = line_map
-                        .get(&format!("{}:{}", key, alias_trimmed))
-                        .copied()
-                        .or(key_line);
-                    return Err(RegistryError::BroadAliasRejected {
-                        alias: alias_trimmed.to_string(),
-                        line: alias_line,
-                    });
-                }
-
-                normalized_aliases.push(alias_lower);
-            }
-
-            if normalized_aliases.is_empty() {
-                return Err(RegistryError::InvalidShape {
-                    msg: format!("domain '{key}' has no aliases"),
-                    line: key_line,
-                });
-            }
-
-            if normalized_key.is_empty() {
-                return Err(RegistryError::InvalidShape {
-                    msg: format!("domain key '{key}' normalizes to empty"),
-                    line: key_line,
-                });
-            }
-
-            domains.insert(normalized_key, normalized_aliases);
+            let normalized_aliases = load_entry(key, val, &line_map, cfg)?;
+            domains.insert(normalize_host(key), normalized_aliases);
         }
 
         Ok(DomainRegistry { domains })

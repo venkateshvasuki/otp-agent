@@ -15,7 +15,7 @@ fn fixture_path() -> String {
 // Helper I/O: panicking on failure is the point.
 #[allow(clippy::unwrap_used)]
 fn validate_content(name: &str, content: &str) -> Result<(), String> {
-    let tmp = std::env::temp_dir().join(format!("otp_test_{name}.toml"));
+    let tmp = std::env::temp_dir().join(format!("otp_test_{name}_{}.toml", std::process::id()));
     std::fs::write(&tmp, content).unwrap();
 
     let args = ValidateArgs {

@@ -15,7 +15,8 @@
 #    "confirm", "account", "access", "unlock", "reset" are rejected.
 
 [domains]
-# Bare hostname (no quotes needed for simple names)
+# Hostnames contain dots, so keys are quoted; a bare dotted key would parse
+# as a nested table. Only dotless hostnames can go unquoted.
 "accounts.example.com" = ["Example Inc", "example.com"]
 
 # Multiple aliases: brand name + canonical domain
