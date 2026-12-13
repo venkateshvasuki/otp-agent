@@ -57,7 +57,7 @@ pub struct DomainRegistry {
 }
 
 impl DomainRegistry {
-    /// Load the registry from a TOML string matching design §4.
+    /// Load the registry from a TOML string.
     ///
     /// The TOML must have a `[domains]` table whose keys are
     /// hostnames and values are arrays of alias strings.  Hostnames are
