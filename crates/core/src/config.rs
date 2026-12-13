@@ -33,6 +33,10 @@ pub struct Config {
     pub max_frame_size: u32,
     #[serde(default = "default_native_timeout_ms")]
     pub native_timeout_ms: u64,
+    #[serde(default = "default_max_wait_seconds")]
+    pub max_wait_seconds: u64,
+    #[serde(default = "default_max_otp_age_seconds")]
+    pub max_otp_age_seconds: u64,
     #[serde(default)]
     pub default_db_path: String,
     #[serde(default)]
@@ -43,6 +47,14 @@ pub struct Config {
 
 fn default_native_timeout_ms() -> u64 {
     30_000
+}
+
+fn default_max_wait_seconds() -> u64 {
+    120
+}
+
+fn default_max_otp_age_seconds() -> u64 {
+    600
 }
 
 impl Config {
@@ -128,6 +140,12 @@ fn merge(base: &mut Config, user: Config) {
     if user.native_timeout_ms != 0 {
         base.native_timeout_ms = user.native_timeout_ms;
     }
+    if user.max_wait_seconds != 0 {
+        base.max_wait_seconds = user.max_wait_seconds;
+    }
+    if user.max_otp_age_seconds != 0 {
+        base.max_otp_age_seconds = user.max_otp_age_seconds;
+    }
     if !user.default_db_path.is_empty() {
         base.default_db_path = user.default_db_path;
     }
@@ -175,6 +193,8 @@ mod tests {
         assert_eq!(cfg.ns_threshold, 10_000_000_000);
         assert_eq!(cfg.max_frame_size, 1_048_576);
         assert_eq!(cfg.native_timeout_ms, 30_000);
+        assert_eq!(cfg.max_wait_seconds, 120);
+        assert_eq!(cfg.max_otp_age_seconds, 600);
         assert!(cfg.default_db_path.contains("chat.db"));
         assert!(cfg.default_mail_path.contains("Mail"));
         assert!(cfg.default_registry_path.contains("domains.toml"));

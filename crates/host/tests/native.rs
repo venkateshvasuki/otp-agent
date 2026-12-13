@@ -1,8 +1,14 @@
 use std::io::{self, Read, Write};
 
 use otp_core::config::Config;
+use otp_core::registry::DomainRegistry;
 use otp_host::native::{self, ERROR_RESPONSE_JSON};
 use otp_host::protocol::{self, read_frame, MAX_FRAME_SIZE};
+
+fn empty_registry() -> DomainRegistry {
+    #[allow(clippy::expect_used)]
+    DomainRegistry::load("[domains]\n", &Config::default()).expect("empty registry must parse")
+}
 
 /// Reader that returns a partial length prefix then EOF.
 struct PartialPrefixReader {
@@ -24,7 +30,6 @@ impl Read for PartialPrefixReader {
 
 #[test]
 fn frame_error_writes_error_response() {
-    // 2 bytes of a 4-byte prefix then EOF → InvalidRequest.
     let reader_data = vec![0x01, 0x00];
     let mut reader = PartialPrefixReader {
         data: reader_data,
@@ -32,17 +37,16 @@ fn frame_error_writes_error_response() {
     };
     let mut writer = Vec::new();
     let cfg = Config::default();
+    let registry = empty_registry();
 
-    native::serve(&mut reader, &mut writer, &cfg);
+    native::serve(&mut reader, &mut writer, &cfg, &registry);
 
-    // Exactly one frame: the error response.
     let mut cursor = io::Cursor::new(&writer[..]);
     let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
         .expect("should read a frame")
         .expect("frame should be Some");
     assert_eq!(frame, ERROR_RESPONSE_JSON);
 
-    // Const matches the serialized RetrievalOutcome.
     use otp_core::types::RetrievalOutcome;
     let outcome = RetrievalOutcome {
         ok: false,
@@ -69,33 +73,30 @@ impl Write for FailingWriter {
 
 #[test]
 fn write_failure_exits_cleanly() {
-    // Valid frame in; echo write fails → loop exits without panic.
     let mut frame_buf = Vec::new();
-    protocol::write_frame(&mut frame_buf, r#"{"ping":true}"#, MAX_FRAME_SIZE).unwrap();
-    // The frame body triggers a write, which fails → serve breaks.
-    let mut reader = io::Cursor::new(frame_buf);
-    // But wait — serve first reads and then writes. Construct a reader
-    // that returns a valid frame, and a writer that fails on write_all.
+    protocol::write_frame(&mut frame_buf, "not valid json", MAX_FRAME_SIZE).unwrap();
 
+    let mut reader = io::Cursor::new(frame_buf);
     let mut writer = FailingWriter;
     let cfg = Config::default();
+    let registry = empty_registry();
 
-    // Must not panic.
-    native::serve(&mut reader, &mut writer, &cfg);
+    native::serve(&mut reader, &mut writer, &cfg, &registry);
 }
 
 #[test]
-fn valid_request_includes_config() {
-    // A valid message gets an echo response that also includes config.
-    let request = r#"{"action":"get_otp","domain":"example.com"}"#;
+fn unregistered_domain_returns_domain_not_configured() {
+    let request =
+        r#"{"action":"get_otp","domain":"example.com","max_age_seconds":180,"wait_seconds":0}"#;
     let mut frame_buf = Vec::new();
     protocol::write_frame(&mut frame_buf, request, MAX_FRAME_SIZE).unwrap();
 
     let mut reader = io::Cursor::new(frame_buf);
     let mut writer = Vec::new();
     let cfg = Config::default();
+    let registry = empty_registry();
 
-    native::serve(&mut reader, &mut writer, &cfg);
+    native::serve(&mut reader, &mut writer, &cfg, &registry);
 
     let mut cursor = io::Cursor::new(&writer[..]);
     let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
@@ -103,20 +104,8 @@ fn valid_request_includes_config() {
         .expect("frame should be Some");
     let parsed: serde_json::Value =
         serde_json::from_str(&frame).expect("response must be valid JSON");
-    assert_eq!(parsed["echo"], serde_json::json!(request));
-    let config = &parsed["config"];
-    assert!(
-        config["otp_keywords"].is_null(),
-        "otp_keywords must not be sent"
-    );
-    assert!(config["non_otp_types"].is_array());
-    assert!(
-        config["non_otp_types"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v.as_str() == Some("password")),
-        "non_otp_types must include 'password'"
-    );
-    assert_eq!(config["native_timeout_ms"].as_u64(), Some(30_000));
+    assert_eq!(parsed["ok"], false);
+    assert_eq!(parsed["code"], serde_json::Value::Null);
+    assert_eq!(parsed["source"], serde_json::Value::Null);
+    assert_eq!(parsed["message"], "domain_not_configured");
 }

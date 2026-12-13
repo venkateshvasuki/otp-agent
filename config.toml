@@ -75,6 +75,10 @@ non_otp_types = [
 
 native_timeout_ms = 30_000
 
+# Server-side caps: the host enforces these regardless of the request.
+max_wait_seconds = 120
+max_otp_age_seconds = 600
+
 default_mail_path = "~/Library/Mail"
 
 default_registry_path = "~/.config/otp-agent/domains.toml"
