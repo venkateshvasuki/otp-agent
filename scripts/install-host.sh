@@ -65,7 +65,7 @@ fi
 
 CHROME_NATIVE_DIR="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
 MANIFEST_TEMPLATE="$REPO_ROOT/extension/native_host_manifest.json"
-DEST="$CHROME_NATIVE_DIR/com.otp-agent.host.json"
+DEST="$CHROME_NATIVE_DIR/com.otpagent.host.json"
 
 if [[ ! -f "$MANIFEST_TEMPLATE" ]]; then
   echo "error: manifest template not found: $MANIFEST_TEMPLATE"
@@ -76,7 +76,15 @@ echo "→ Ensuring Chrome Native Messaging directory exists at $CHROME_NATIVE_DI
 mkdir -p "$CHROME_NATIVE_DIR"
 
 echo "→ Writing manifest to $DEST"
-sed -e "s|OTP_AGENT_HOST_PATH|$BINARY_PATH|g" \
+WRAPPER_PATH="$CHROME_NATIVE_DIR/otp-agent-host-wrapper"
+cat > "$WRAPPER_PATH" <<'WRAPPER_EOF'
+#!/bin/sh
+exec OTP_AGENT_HOST_PATH --native "$@"
+WRAPPER_EOF
+sed -i '' "s|OTP_AGENT_HOST_PATH|$BINARY_PATH|g" "$WRAPPER_PATH"
+chmod +x "$WRAPPER_PATH"
+
+sed -e "s|OTP_AGENT_HOST_PATH|$WRAPPER_PATH|g" \
     -e "s|OTP_AGENT_EXTENSION_ID|$EXTENSION_ID|g" \
     "$MANIFEST_TEMPLATE" > "$DEST"
 
@@ -87,7 +95,7 @@ echo "   Manifest:     $DEST"
 echo ""
 echo "   Verify at chrome://extensions -> OTP Agent -> Details ->"
 echo "   Inspect views: service worker.  Then look for Native Messaging host"
-echo "   'com.otp-agent.host' in chrome://version under 'Native Messaging hosts'."
+echo "   'com.otpagent.host' in chrome://version under 'Native Messaging hosts'."
 
 if command -v python3 &>/dev/null; then
   if python3 -m json.tool "$DEST" >/dev/null 2>&1; then

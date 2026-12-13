@@ -1,5 +1,5 @@
 {
-  "name": "com.otp-agent.host",
+  "name": "com.otpagent.host",
   "description": "OTP Agent — native messaging host for OTP retrieval and autofill",
   "path": "OTP_AGENT_HOST_PATH",
   "type": "stdio",

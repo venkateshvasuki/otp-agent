@@ -66,10 +66,7 @@ fn write_failure_exits_cleanly() {
     // Valid frame in; echo write fails → loop exits without panic.
     let mut frame_buf = Vec::new();
     write_frame(&mut frame_buf, r#"{"ping":true}"#, MAX_FRAME_SIZE).unwrap();
-    // The frame body triggers a write, which fails → serve breaks.
     let mut reader = io::Cursor::new(frame_buf);
-    // But wait — serve first reads and then writes. Construct a reader
-    // that returns a valid frame, and a writer that fails on write_all.
 
     let mut writer = FailingWriter;
     let cfg = Config::default();
@@ -138,11 +135,7 @@ fn unknown_domain_returns_domain_not_configured() {
 
     let mut reader = io::Cursor::new(frame_buf);
     let mut writer = Vec::new();
-    let cfg = Config {
-        default_registry_path: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/domains.toml")
-            .to_string(),
-        ..Config::default()
-    };
+    let cfg = fixture_config();
 
     native::serve(&mut reader, &mut writer, &cfg);
 
@@ -154,4 +147,53 @@ fn unknown_domain_returns_domain_not_configured() {
         serde_json::from_str(&frame).expect("response must be valid JSON");
     assert_eq!(parsed["ok"], false);
     assert_eq!(parsed["message"], "domain_not_configured");
+}
+
+/// Build a Config that points source paths at synthetic fixtures.
+fn fixture_config() -> Config {
+    Config {
+        default_registry_path: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/domains.toml")
+            .to_string(),
+        default_db_path: concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../readers/tests/fixtures/chat_text.db"
+        )
+        .to_string(),
+        default_mail_path: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/emlx").to_string(),
+        ..Config::default()
+    }
+}
+
+#[test]
+fn known_domain_returns_otp_code() {
+    let request = serde_json::json!({
+        "action": "get_otp",
+        "domain": "accounts.example.com",
+        "max_age_seconds": 31_536_000,
+        "wait_seconds": 0,
+        "delivery_hint": null
+    })
+    .to_string();
+
+    let mut frame_buf = Vec::new();
+    write_frame(&mut frame_buf, &request, MAX_FRAME_SIZE).unwrap();
+
+    let mut reader = io::Cursor::new(frame_buf);
+    let mut writer = Vec::new();
+    let cfg = fixture_config();
+
+    native::serve(&mut reader, &mut writer, &cfg);
+
+    let mut cursor = io::Cursor::new(&writer[..]);
+    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+        .expect("should read a frame")
+        .expect("frame should be Some");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&frame).expect("response must be valid JSON");
+    assert_eq!(parsed["ok"], true);
+    assert!(parsed["code"].is_string());
+    let code = parsed["code"].as_str().unwrap();
+    assert_eq!(code.len(), 6);
+    assert!(code.chars().all(|c| c.is_ascii_digit()));
+    assert!(parsed["source"].is_string());
 }

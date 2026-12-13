@@ -18,7 +18,7 @@ use otp_readers::{mail, messages};
 use crate::protocol;
 
 /// Well-known Native Messaging host name for the manifest.
-pub const HOST_NAME: &str = "com.otp-agent.host";
+pub const HOST_NAME: &str = "com.otpagent.host";
 
 /// Runs the Native Messaging stdio loop (blocking).
 pub fn run_native_loop() {
@@ -96,8 +96,15 @@ fn handle_request(payload: &str, cfg: &Config) -> RetrievalOutcome {
     }
 }
 
+/// Capped maximum age forwarded to source queries (24 hours).
+const SERVER_MAX_AGE_SECONDS: u64 = 86_400;
+
 /// Load the registry, query both sources, merge, and run the engine.
 fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
+    let mut capped_req = req.clone();
+    if capped_req.max_age_seconds > SERVER_MAX_AGE_SECONDS {
+        capped_req.max_age_seconds = SERVER_MAX_AGE_SECONDS;
+    }
     let registry_path = expand_path(&cfg.default_registry_path);
 
     let registry = match load_registry(&registry_path, cfg) {
@@ -112,7 +119,7 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
         }
     };
 
-    let merged = match collect_all_sources(req, cfg) {
+    let merged = match collect_all_sources(&capped_req, cfg) {
         Ok(v) => v,
         Err(e) => {
             return RetrievalOutcome {
@@ -124,7 +131,7 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
         }
     };
 
-    engine::retrieve(&registry, req, &merged, cfg)
+    engine::retrieve(&registry, &capped_req, &merged, cfg)
 }
 
 /// Query both sources concurrently; degrade on one failure.
