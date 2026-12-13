@@ -494,4 +494,34 @@ mod tests {
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "messages_db_unavailable");
     }
+
+    // ── panicking reader degrades like a failed one ──
+
+    struct PanickingReader;
+
+    impl SourceReader for PanickingReader {
+        fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
+            panic!("simulated source panic");
+        }
+    }
+
+    #[test]
+    fn panicking_reader_degrades_to_other_source() {
+        let cfg = test_cfg();
+        let reg = test_registry(&cfg);
+        let req = test_request(300);
+        let good = StaticReader {
+            msgs: vec![msg(
+                Source::Mail,
+                "no-reply@example.com",
+                "Verification code: 888888",
+                5,
+            )],
+        };
+        let bad = PanickingReader;
+        let readers: &[&dyn SourceReader] = &[&bad, &good];
+        let outcome = retrieve(&reg, &req, readers, &cfg);
+        assert!(outcome.ok);
+        assert_eq!(outcome.code.as_deref(), Some("888888"));
+    }
 }

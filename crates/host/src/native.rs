@@ -120,7 +120,7 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
 
     let mut outcome = engine::retrieve(&registry, &capped_req, &reader_refs, cfg);
 
-    if !outcome.ok && !is_retryable(&outcome) {
+    if !outcome.ok {
         eprintln!(
             "native host: domain {}: {}",
             capped_req.domain, outcome.message
@@ -150,6 +150,12 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
             attempts += 1;
             outcome = engine::retrieve(&registry, &capped_req, &reader_refs, cfg);
 
+            if sources_down(&outcome) {
+                eprintln!(
+                    "native host: domain {}: retry attempt {attempts} hit source failure: {}",
+                    capped_req.domain, outcome.message
+                );
+            }
             if !is_retryable(&outcome) {
                 return outcome;
             }
@@ -171,13 +177,22 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
     outcome
 }
 
+/// True when the outcome says the sources themselves were unavailable.
+///
+/// The `MailUnavailable`/`AccessDenied` arms are defensive: the native path
+/// always passes two readers, whose all-fail collapses to
+/// `messages_db_unavailable`; a future single-reader path would surface
+/// these directly.
+fn sources_down(outcome: &RetrievalOutcome) -> bool {
+    outcome.message == OtpError::MessagesDbUnavailable.message()
+        || outcome.message == OtpError::MailUnavailable.message()
+        || outcome.message == OtpError::AccessDenied.message()
+}
+
 /// True when the outcome justifies retrying — no match yet, or sources
 /// were temporarily unavailable (the OTP may simply not have arrived).
 fn is_retryable(outcome: &RetrievalOutcome) -> bool {
-    outcome.message == OtpError::NoMatchingOtp.message()
-        || outcome.message == OtpError::MessagesDbUnavailable.message()
-        || outcome.message == OtpError::MailUnavailable.message()
-        || outcome.message == OtpError::AccessDenied.message()
+    outcome.message == OtpError::NoMatchingOtp.message() || sources_down(outcome)
 }
 
 fn build_readers(cfg: &Config) -> Vec<Box<dyn SourceReader>> {
@@ -213,4 +228,41 @@ fn expand_path(path: &str) -> String {
         }
     }
     path.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outcome(message: &str) -> RetrievalOutcome {
+        RetrievalOutcome {
+            ok: false,
+            code: None,
+            source: None,
+            message: message.to_string(),
+        }
+    }
+
+    #[test]
+    fn no_match_and_source_failures_are_retryable() {
+        assert!(is_retryable(&outcome(OtpError::NoMatchingOtp.message())));
+        assert!(sources_down(&outcome(
+            OtpError::MessagesDbUnavailable.message()
+        )));
+        assert!(sources_down(&outcome(OtpError::MailUnavailable.message())));
+        assert!(sources_down(&outcome(OtpError::AccessDenied.message())));
+    }
+
+    #[test]
+    fn final_outcomes_are_not_retryable() {
+        for msg in [
+            OtpError::AmbiguousOtp.message(),
+            OtpError::OtpExpired.message(),
+            OtpError::DomainNotConfigured.message(),
+            OtpError::Timeout.message(),
+            OtpError::InvalidRequest.message(),
+        ] {
+            assert!(!is_retryable(&outcome(msg)), "{msg} must not retry");
+        }
+    }
 }
