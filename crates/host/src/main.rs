@@ -49,11 +49,10 @@ fn main() {
             }
         }
         otp_host::cli::Command::Registry(args) => {
-            if let otp_host::cli::RegistryAction::Validate(validate_args) = args.action {
-                if let Err(msg) = otp_host::cli::execute_validate(&validate_args, &cfg) {
-                    eprintln!("{msg}");
-                    std::process::exit(1);
-                }
+            let otp_host::cli::RegistryAction::Validate(validate_args) = args.action;
+            if let Err(msg) = otp_host::cli::execute_validate(&validate_args, &cfg) {
+                eprintln!("{msg}");
+                std::process::exit(1);
             }
         }
     }

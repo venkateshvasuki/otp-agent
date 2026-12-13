@@ -12,6 +12,8 @@ fn fixture_path() -> String {
 }
 
 /// Write `content` to a named temp registry, validate it, then clean up.
+// Helper I/O: panicking on failure is the point.
+#[allow(clippy::unwrap_used)]
 fn validate_content(name: &str, content: &str) -> Result<(), String> {
     let tmp = std::env::temp_dir().join(format!("otp_test_{name}.toml"));
     std::fs::write(&tmp, content).unwrap();
@@ -81,8 +83,10 @@ fn validate_broad_alias_reports_error_with_line() {
 
 #[test]
 fn validate_bare_key_reports_line() {
-    // A bare key must resolve through the line map like a quoted key.
-    let result = validate_content("bare_key", "[domains]\nmybank.com = [\"code\"]\n");
+    // A dotless bare key must resolve through the line map like a quoted key.
+    // (A dotted bare key like mybank.com parses as a nested table in TOML, so
+    // real domains are always quoted.)
+    let result = validate_content("bare_key", "[domains]\nintranet = [\"code\"]\n");
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert!(err.contains("broad alias rejected"));
