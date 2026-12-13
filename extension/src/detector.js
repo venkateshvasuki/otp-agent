@@ -1,4 +1,15 @@
-import { otpKeywords, nonOTPTypes } from "./config.js";
+import { nonOTPTypes } from "./config.js";
+
+const OTP_KEYWORDS = [
+  "otp",
+  "one-time",
+  "verification",
+  "2fa",
+  "mfa",
+  "token",
+  "pin",
+  "passcode",
+];
 
 /**
  * Returns all OTP-relevant input elements in `root`.
@@ -35,7 +46,7 @@ function isOTPInput(input, root) {
 }
 
 function keywordMatch(str) {
-  return otpKeywords().some((kw) => str.includes(kw));
+  return OTP_KEYWORDS.some((kw) => str.includes(kw));
 }
 
 function hasOTPLabel(input, root) {

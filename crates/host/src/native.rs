@@ -35,7 +35,6 @@ pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
                 let response = serde_json::json!({
                     "echo": payload,
                     "config": {
-                        "otp_keywords": cfg.otp_keywords,
                         "non_otp_types": cfg.non_otp_types,
                         "native_timeout_ms": cfg.native_timeout_ms,
                     }

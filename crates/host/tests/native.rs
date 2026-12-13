@@ -105,7 +105,18 @@ fn valid_request_includes_config() {
         serde_json::from_str(&frame).expect("response must be valid JSON");
     assert_eq!(parsed["echo"], serde_json::json!(request));
     let config = &parsed["config"];
-    assert!(config["otp_keywords"].is_array());
+    assert!(
+        config["otp_keywords"].is_null(),
+        "otp_keywords must not be sent"
+    );
     assert!(config["non_otp_types"].is_array());
-    assert!(config["native_timeout_ms"].is_number());
+    assert!(
+        config["non_otp_types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some("password")),
+        "non_otp_types must include 'password'"
+    );
+    assert_eq!(config["native_timeout_ms"].as_u64(), Some(30_000));
 }
