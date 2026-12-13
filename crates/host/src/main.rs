@@ -11,15 +11,16 @@ fn main() {
 
     let cli = otp_host::cli::Cli::parse();
 
+    let cfg = match Config::load() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("config error: {e}");
+            std::process::exit(2);
+        }
+    };
+
     match cli.command {
         otp_host::cli::Command::Get(args) => {
-            let cfg = match Config::load() {
-                Ok(c) => c,
-                Err(e) => {
-                    eprintln!("config error: {e}");
-                    std::process::exit(2);
-                }
-            };
             if args.debug {
                 eprintln!(
                     "debug: domain={} source={} max_age={} db_path={} registry={}",
@@ -45,6 +46,13 @@ fn main() {
                     eprintln!("serialization error: {e}");
                     std::process::exit(2);
                 }
+            }
+        }
+        otp_host::cli::Command::Registry(args) => {
+            let otp_host::cli::RegistryAction::Validate(validate_args) = args.action;
+            if let Err(msg) = otp_host::cli::execute_validate(&validate_args, &cfg) {
+                eprintln!("{msg}");
+                std::process::exit(1);
             }
         }
     }

@@ -12,18 +12,28 @@ pub enum RegistryError {
     /// The TOML text is malformed.
     Malformed(String),
     /// The TOML is valid but does not match the expected shape.
-    InvalidShape(String),
+    InvalidShape { msg: String, line: Option<usize> },
     /// An alias is a reserved broad word.
-    BroadAliasRejected(String),
+    BroadAliasRejected { alias: String, line: Option<usize> },
 }
 
 impl std::fmt::Display for RegistryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RegistryError::Malformed(msg) => write!(f, "invalid registry TOML: {msg}"),
-            RegistryError::InvalidShape(msg) => write!(f, "invalid registry shape: {msg}"),
-            RegistryError::BroadAliasRejected(alias) => {
-                write!(f, "broad alias rejected: {alias}")
+            RegistryError::InvalidShape { msg, line } => {
+                if let Some(l) = line {
+                    write!(f, "invalid registry shape at line {l}: {msg}")
+                } else {
+                    write!(f, "invalid registry shape: {msg}")
+                }
+            }
+            RegistryError::BroadAliasRejected { alias, line } => {
+                if let Some(l) = line {
+                    write!(f, "broad alias rejected at line {l}: {alias}")
+                } else {
+                    write!(f, "broad alias rejected: {alias}")
+                }
             }
         }
     }
@@ -50,6 +60,143 @@ fn extract_email_domain(email: &str) -> Option<&str> {
     email.rsplit('@').next()
 }
 
+/// Build a map from TOML keys within `[domains]` to their approximate line
+/// number. Also maps `"key:value"` pairs to the line of the value within
+/// an array of strings.
+fn build_line_map(toml_str: &str) -> std::collections::HashMap<String, usize> {
+    let mut map = std::collections::HashMap::new();
+    let mut current_domain: Option<String> = None;
+
+    for (idx, line) in toml_str.lines().enumerate() {
+        let line_no = idx + 1;
+        let trimmed = line.trim();
+
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        // Any table header ends the current domain's value context.
+        if trimmed.starts_with('[') {
+            current_domain = None;
+            continue;
+        }
+
+        if let Some(domain_key) = extract_toml_key(trimmed) {
+            current_domain = Some(domain_key.clone());
+            map.insert(domain_key, line_no);
+            continue;
+        }
+
+        if let Some(current) = &current_domain {
+            let stripped = trimmed.trim_start_matches(',').trim().trim_end_matches(',');
+            if let Some(val) = strip_toml_string(stripped) {
+                // A quoted "]" / "[" parses as a string but is never an alias.
+                if val != "]" && val != "[" {
+                    map.insert(format!("{}:{}", current, val), line_no);
+                }
+            }
+        }
+    }
+
+    map
+}
+
+/// If `line` is a TOML key = value line, return the key.
+fn extract_toml_key(line: &str) -> Option<String> {
+    let line = line.trim();
+    if let Some(eq) = line.find('=') {
+        let key = line[..eq].trim();
+        // Strip surrounding quotes
+        Some(strip_toml_string(key).unwrap_or(key).to_string())
+    } else {
+        None
+    }
+}
+
+/// Strip matching double or single quotes from a TOML string value.
+/// Also strips a trailing comma from array values.
+fn strip_toml_string(s: &str) -> Option<&str> {
+    let s = s.trim();
+    // Strip trailing comma from array values
+    let s = s.strip_suffix(',').unwrap_or(s);
+    if s.len() >= 2
+        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
+    {
+        return Some(&s[1..s.len() - 1]);
+    }
+    if !s.starts_with('"')
+        && !s.starts_with('\'')
+        && !s.contains('=')
+        && !s.starts_with('[')
+        && s != "]"
+        && s != "["
+    {
+        return Some(s);
+    }
+    None
+}
+
+/// Validate one `[domains]` entry and return its normalized aliases.
+fn load_entry(
+    key: &str,
+    val: &toml::Value,
+    line_map: &HashMap<String, usize>,
+    cfg: &Config,
+) -> Result<Vec<String>, RegistryError> {
+    let key_line = line_map.get(key).copied();
+
+    let aliases = val.as_array().ok_or_else(|| RegistryError::InvalidShape {
+        msg: format!("aliases for '{key}' must be an array"),
+        line: key_line,
+    })?;
+
+    let mut normalized_aliases: Vec<String> = Vec::new();
+    for alias in aliases {
+        let alias_str = alias.as_str().ok_or_else(|| RegistryError::InvalidShape {
+            msg: "alias must be a string".into(),
+            line: key_line,
+        })?;
+
+        let alias_trimmed = alias_str.trim();
+        if alias_trimmed.is_empty() {
+            return Err(RegistryError::InvalidShape {
+                msg: "alias must not be empty or whitespace".into(),
+                line: key_line,
+            });
+        }
+
+        let alias_lower = alias_trimmed.to_lowercase();
+
+        if cfg.broad_aliases.iter().any(|a| a == &alias_lower) {
+            let alias_line = line_map
+                .get(&format!("{}:{}", key, alias_trimmed))
+                .copied()
+                .or(key_line);
+            return Err(RegistryError::BroadAliasRejected {
+                alias: alias_trimmed.to_string(),
+                line: alias_line,
+            });
+        }
+
+        normalized_aliases.push(alias_lower);
+    }
+
+    if normalized_aliases.is_empty() {
+        return Err(RegistryError::InvalidShape {
+            msg: format!("domain '{key}' has no aliases"),
+            line: key_line,
+        });
+    }
+
+    if normalize_host(key).is_empty() {
+        return Err(RegistryError::InvalidShape {
+            msg: format!("domain key '{key}' normalizes to empty"),
+            line: key_line,
+        });
+    }
+
+    Ok(normalized_aliases)
+}
+
 /// A user-editable mapping from website hostnames to sender aliases.
 #[derive(Debug, Clone, Default)]
 pub struct DomainRegistry {
@@ -63,6 +210,9 @@ impl DomainRegistry {
     /// hostnames and values are arrays of alias strings.  Hostnames are
     /// normalized (lowercase, trailing dot and port stripped) on load.
     /// Broad aliases such as "code" or "login" are rejected.
+    ///
+    /// Errors include approximate line numbers when the TOML position
+    /// can be determined.
     pub fn load(toml_str: &str, cfg: &Config) -> Result<Self, RegistryError> {
         let parsed: toml::Value =
             toml::from_str(toml_str).map_err(|e| RegistryError::Malformed(e.to_string()))?;
@@ -70,54 +220,18 @@ impl DomainRegistry {
         let domains_obj = parsed
             .get("domains")
             .and_then(|v| v.as_table())
-            .ok_or_else(|| {
-                RegistryError::InvalidShape("missing or not a table: [domains] section".into())
+            .ok_or_else(|| RegistryError::InvalidShape {
+                msg: "missing or not a table: [domains] section".into(),
+                line: None,
             })?;
+
+        let line_map = build_line_map(toml_str);
 
         let mut domains: HashMap<String, Vec<String>> = HashMap::new();
 
         for (key, val) in domains_obj {
-            let normalized_key = normalize_host(key);
-
-            let aliases = val.as_array().ok_or_else(|| {
-                RegistryError::InvalidShape(format!("aliases for '{key}' must be an array"))
-            })?;
-
-            let mut normalized_aliases: Vec<String> = Vec::new();
-            for alias in aliases {
-                let alias_str = alias
-                    .as_str()
-                    .ok_or_else(|| RegistryError::InvalidShape("alias must be a string".into()))?;
-
-                let alias_trimmed = alias_str.trim();
-                if alias_trimmed.is_empty() {
-                    return Err(RegistryError::InvalidShape(
-                        "alias must not be empty or whitespace".into(),
-                    ));
-                }
-
-                let alias_lower = alias_trimmed.to_lowercase();
-
-                if cfg.broad_aliases.iter().any(|a| a == &alias_lower) {
-                    return Err(RegistryError::BroadAliasRejected(alias_trimmed.to_string()));
-                }
-
-                normalized_aliases.push(alias_lower);
-            }
-
-            if normalized_aliases.is_empty() {
-                return Err(RegistryError::InvalidShape(format!(
-                    "domain '{key}' has no aliases"
-                )));
-            }
-
-            if normalized_key.is_empty() {
-                return Err(RegistryError::InvalidShape(format!(
-                    "domain key '{key}' normalizes to empty"
-                )));
-            }
-
-            domains.insert(normalized_key, normalized_aliases);
+            let normalized_aliases = load_entry(key, val, &line_map, cfg)?;
+            domains.insert(normalize_host(key), normalized_aliases);
         }
 
         Ok(DomainRegistry { domains })
@@ -127,6 +241,16 @@ impl DomainRegistry {
     pub fn lookup(&self, domain: &str) -> Option<&[String]> {
         let normalized = normalize_host(domain);
         self.domains.get(&normalized).map(|v| v.as_slice())
+    }
+
+    /// Number of domain entries in the registry.
+    pub fn len(&self) -> usize {
+        self.domains.len()
+    }
+
+    /// Returns true when the registry has no entries.
+    pub fn is_empty(&self) -> bool {
+        self.domains.is_empty()
     }
 
     /// Check whether a sender identifier matches any of the configured aliases.
@@ -231,7 +355,7 @@ mod tests {
 "x.com" = ["code"]
 "#;
         let err = DomainRegistry::load(toml, &cfg).unwrap_err();
-        assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
+        assert!(matches!(err, RegistryError::BroadAliasRejected { .. }));
     }
 
     #[test]
@@ -241,7 +365,7 @@ mod tests {
 "x.com" = ["login"]
 "#;
         let err = DomainRegistry::load(toml, &cfg).unwrap_err();
-        assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
+        assert!(matches!(err, RegistryError::BroadAliasRejected { .. }));
     }
 
     #[test]
@@ -251,7 +375,7 @@ mod tests {
 "x.com" = ["verify"]
 "#;
         let err = DomainRegistry::load(toml, &cfg).unwrap_err();
-        assert!(matches!(err, RegistryError::BroadAliasRejected(_)));
+        assert!(matches!(err, RegistryError::BroadAliasRejected { .. }));
     }
 
     #[test]
@@ -268,7 +392,7 @@ mod tests {
 "x.com" = "not-an-array"
 "#;
         let err = DomainRegistry::load(toml, &cfg).unwrap_err();
-        assert!(matches!(err, RegistryError::InvalidShape(_)));
+        assert!(matches!(err, RegistryError::InvalidShape { .. }));
     }
 
     #[test]
