@@ -16,6 +16,8 @@ pub struct Config {
     #[serde(default)]
     pub non_otp_terms: Vec<String>,
     #[serde(default)]
+    pub non_otp_types: Vec<String>,
+    #[serde(default)]
     pub currency_symbols: Vec<String>,
     #[serde(default)]
     pub currency_codes: Vec<String>,
@@ -29,12 +31,18 @@ pub struct Config {
     pub ns_threshold: i64,
     #[serde(default)]
     pub max_frame_size: u32,
+    #[serde(default = "default_native_timeout_ms")]
+    pub native_timeout_ms: u64,
     #[serde(default)]
     pub default_db_path: String,
     #[serde(default)]
     pub default_mail_path: String,
     #[serde(default)]
     pub default_registry_path: String,
+}
+
+fn default_native_timeout_ms() -> u64 {
+    30_000
 }
 
 impl Config {
@@ -93,6 +101,9 @@ fn merge(base: &mut Config, user: Config) {
     if !user.non_otp_terms.is_empty() {
         base.non_otp_terms = user.non_otp_terms;
     }
+    if !user.non_otp_types.is_empty() {
+        base.non_otp_types = user.non_otp_types;
+    }
     if !user.currency_symbols.is_empty() {
         base.currency_symbols = user.currency_symbols;
     }
@@ -113,6 +124,9 @@ fn merge(base: &mut Config, user: Config) {
     }
     if user.max_frame_size != 0 {
         base.max_frame_size = user.max_frame_size;
+    }
+    if user.native_timeout_ms != 0 {
+        base.native_timeout_ms = user.native_timeout_ms;
     }
     if !user.default_db_path.is_empty() {
         base.default_db_path = user.default_db_path;
@@ -152,6 +166,7 @@ mod tests {
         let cfg = Config::default();
         assert_eq!(cfg.otp_keywords.len(), 7);
         assert_eq!(cfg.non_otp_terms.len(), 8);
+        assert_eq!(cfg.non_otp_types.len(), 11);
         assert_eq!(cfg.currency_symbols.len(), 4);
         assert_eq!(cfg.currency_codes.len(), 3);
         assert_eq!(cfg.context_window_bytes, 20);
@@ -159,6 +174,7 @@ mod tests {
         assert_eq!(cfg.messages_limit, 50);
         assert_eq!(cfg.ns_threshold, 10_000_000_000);
         assert_eq!(cfg.max_frame_size, 1_048_576);
+        assert_eq!(cfg.native_timeout_ms, 30_000);
         assert!(cfg.default_db_path.contains("chat.db"));
         assert!(cfg.default_mail_path.contains("Mail"));
         assert!(cfg.default_registry_path.contains("domains.toml"));

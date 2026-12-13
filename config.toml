@@ -59,6 +59,22 @@ max_frame_size = 1_048_576
 
 default_db_path = "~/Library/Messages/chat.db"
 
+non_otp_types = [
+    "password",
+    "checkbox",
+    "radio",
+    "submit",
+    "button",
+    "file",
+    "image",
+    "reset",
+    "search",
+    "color",
+    "range",
+]
+
+native_timeout_ms = 30_000
+
 default_mail_path = "~/Library/Mail"
 
 default_registry_path = "~/.config/otp-agent/domains.toml"

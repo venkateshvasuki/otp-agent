@@ -1,3 +1,5 @@
+import { nonOTPTypes } from "./config.js";
+
 const OTP_KEYWORDS = [
   "otp",
   "one-time",
@@ -8,20 +10,6 @@ const OTP_KEYWORDS = [
   "pin",
   "passcode",
 ];
-
-const NON_OTP_TYPES = new Set([
-  "password",
-  "checkbox",
-  "radio",
-  "submit",
-  "button",
-  "file",
-  "image",
-  "reset",
-  "search",
-  "color",
-  "range",
-]);
 
 /**
  * Returns all OTP-relevant input elements in `root`.
@@ -42,7 +30,7 @@ export function detectOTPInputs(root = document) {
 
 function isOTPInput(input, root) {
   const type = (input.type || "text").toLowerCase();
-  if (NON_OTP_TYPES.has(type)) return false;
+  if (nonOTPTypes().has(type)) return false;
 
   const autocomplete = (input.autocomplete || "").toLowerCase();
   if (autocomplete.split(/\s+/).includes("one-time-code")) return true;

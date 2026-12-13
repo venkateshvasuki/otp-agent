@@ -54,4 +54,20 @@ describe("requestOTP", () => {
     const call = chrome.runtime.sendNativeMessage.mock.calls[0];
     expect(call[1].domain).toBe("login.example.com");
   });
+
+  it("applies host config from the response", async () => {
+    const { nativeTimeoutMs, _resetConfig } = await import(
+      "../src/config.js"
+    );
+    _resetConfig();
+    chrome.runtime.sendNativeMessage.mockResolvedValue({
+      ok: true,
+      code: "112233",
+      config: { native_timeout_ms: 75_000 },
+    });
+
+    await requestOTP("example.com");
+
+    expect(nativeTimeoutMs()).toBe(75_000);
+  });
 });
