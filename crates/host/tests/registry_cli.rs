@@ -11,6 +11,19 @@ fn fixture_path() -> String {
     concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/domains.toml").to_owned()
 }
 
+/// Write `content` to a named temp registry, validate it, then clean up.
+fn validate_content(name: &str, content: &str) -> Result<(), String> {
+    let tmp = std::env::temp_dir().join(format!("otp_test_{name}.toml"));
+    std::fs::write(&tmp, content).unwrap();
+
+    let args = ValidateArgs {
+        path: tmp.to_string_lossy().to_string(),
+    };
+    let result = execute_validate(&args, &cfg());
+    let _ = std::fs::remove_file(&tmp);
+    result
+}
+
 // -- valid registry --------------------------------------------------------
 
 #[test]
@@ -38,15 +51,7 @@ fn validate_missing_file_reports_error() {
 
 #[test]
 fn validate_malformed_toml_reports_error() {
-    let tmp = std::env::temp_dir().join("otp_test_malformed_registry.toml");
-    std::fs::write(&tmp, "not valid toml {{{").unwrap();
-
-    let args = ValidateArgs {
-        path: tmp.to_string_lossy().to_string(),
-    };
-    let result = execute_validate(&args, &cfg());
-    let _ = std::fs::remove_file(&tmp);
-
+    let result = validate_content("malformed", "not valid toml {{{");
     assert!(result.is_err());
     assert!(result.unwrap_err().contains("invalid registry TOML"));
 }
@@ -55,15 +60,7 @@ fn validate_malformed_toml_reports_error() {
 
 #[test]
 fn validate_missing_domains_section_reports_error() {
-    let tmp = std::env::temp_dir().join("otp_test_no_domains_registry.toml");
-    std::fs::write(&tmp, "[other]\nkey = \"val\"\n").unwrap();
-
-    let args = ValidateArgs {
-        path: tmp.to_string_lossy().to_string(),
-    };
-    let result = execute_validate(&args, &cfg());
-    let _ = std::fs::remove_file(&tmp);
-
+    let result = validate_content("no_domains", "[other]\nkey = \"val\"\n");
     assert!(result.is_err());
     assert!(result.unwrap_err().contains("missing or not a table"));
 }
@@ -72,15 +69,7 @@ fn validate_missing_domains_section_reports_error() {
 
 #[test]
 fn validate_broad_alias_reports_error_with_line() {
-    let tmp = std::env::temp_dir().join("otp_test_broad_alias_registry.toml");
-    std::fs::write(&tmp, "[domains]\n\"x.com\" = [\"code\"]\n").unwrap();
-
-    let args = ValidateArgs {
-        path: tmp.to_string_lossy().to_string(),
-    };
-    let result = execute_validate(&args, &cfg());
-    let _ = std::fs::remove_file(&tmp);
-
+    let result = validate_content("broad_alias", "[domains]\n\"x.com\" = [\"code\"]\n");
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert!(err.contains("broad alias rejected"));
@@ -88,19 +77,23 @@ fn validate_broad_alias_reports_error_with_line() {
     assert!(err.contains("at line 2"));
 }
 
+// -- bare (unquoted) key ---------------------------------------------------
+
+#[test]
+fn validate_bare_key_reports_line() {
+    // A bare key must resolve through the line map like a quoted key.
+    let result = validate_content("bare_key", "[domains]\nmybank.com = [\"code\"]\n");
+    assert!(result.is_err());
+    let err = result.unwrap_err();
+    assert!(err.contains("broad alias rejected"));
+    assert!(err.contains("at line 2"));
+}
+
 // -- empty array -----------------------------------------------------------
 
 #[test]
 fn validate_empty_aliases_reports_error() {
-    let tmp = std::env::temp_dir().join("otp_test_empty_aliases_registry.toml");
-    std::fs::write(&tmp, "[domains]\n\"x.com\" = []\n").unwrap();
-
-    let args = ValidateArgs {
-        path: tmp.to_string_lossy().to_string(),
-    };
-    let result = execute_validate(&args, &cfg());
-    let _ = std::fs::remove_file(&tmp);
-
+    let result = validate_content("empty_aliases", "[domains]\n\"x.com\" = []\n");
     assert!(result.is_err());
     assert!(result.unwrap_err().contains("has no aliases"));
 }
@@ -109,15 +102,7 @@ fn validate_empty_aliases_reports_error() {
 
 #[test]
 fn validate_empty_string_alias_reports_error() {
-    let tmp = std::env::temp_dir().join("otp_test_empty_string_registry.toml");
-    std::fs::write(&tmp, "[domains]\n\"x.com\" = [\"\"]\n").unwrap();
-
-    let args = ValidateArgs {
-        path: tmp.to_string_lossy().to_string(),
-    };
-    let result = execute_validate(&args, &cfg());
-    let _ = std::fs::remove_file(&tmp);
-
+    let result = validate_content("empty_string", "[domains]\n\"x.com\" = [\"\"]\n");
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert!(err.contains("alias must not be empty"));
@@ -128,19 +113,10 @@ fn validate_empty_string_alias_reports_error() {
 
 #[test]
 fn validate_broad_alias_multi_line_reports_line() {
-    let tmp = std::env::temp_dir().join("otp_test_broad_multiline_registry.toml");
-    std::fs::write(
-        &tmp,
+    let result = validate_content(
+        "broad_multiline",
         "[domains]\n\"example.com\" = [\n  \"MyBank\",\n  \"login\",\n]\n",
-    )
-    .unwrap();
-
-    let args = ValidateArgs {
-        path: tmp.to_string_lossy().to_string(),
-    };
-    let result = execute_validate(&args, &cfg());
-    let _ = std::fs::remove_file(&tmp);
-
+    );
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert!(err.contains("broad alias rejected"));
@@ -152,15 +128,7 @@ fn validate_broad_alias_multi_line_reports_line() {
 
 #[test]
 fn validate_non_string_alias_reports_error() {
-    let tmp = std::env::temp_dir().join("otp_test_nonstring_registry.toml");
-    std::fs::write(&tmp, "[domains]\n\"x.com\" = [\"Example\", 5]\n").unwrap();
-
-    let args = ValidateArgs {
-        path: tmp.to_string_lossy().to_string(),
-    };
-    let result = execute_validate(&args, &cfg());
-    let _ = std::fs::remove_file(&tmp);
-
+    let result = validate_content("nonstring", "[domains]\n\"x.com\" = [\"Example\", 5]\n");
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert!(err.contains("alias must be a string"));
