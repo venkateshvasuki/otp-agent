@@ -138,11 +138,7 @@ impl MenubarApp {
     }
 
     fn refresh_menu(&mut self) {
-        let labels = compute_labels(
-            self.cfg.status_stale_seconds,
-            &self.cfg.default_registry_path,
-            &self.cfg,
-        );
+        let labels = compute_labels(&self.cfg);
         let new_menu = add_menu_items(Menu::new(), &labels);
 
         if let Some(ref tray) = self.tray {
@@ -181,14 +177,15 @@ fn add_menu_items(menu: Menu, labels: &Labels) -> Menu {
     menu
 }
 
-fn compute_labels(stale_secs: u64, registry_path: &str, cfg: &Config) -> Labels {
+fn compute_labels(cfg: &Config) -> Labels {
     let doc = status::read();
     let now = current_epoch();
+    let stale_secs = cfg.status_stale_seconds;
 
     let (agent, chrome) = host_derived(&doc, now, stale_secs);
     let (messages, mail) = access_derived(&doc, now, stale_secs);
     let gmail = gmail_label(&doc, now, stale_secs);
-    let domains = domain_labels(registry_path, cfg);
+    let domains = domain_labels(cfg);
 
     Labels {
         agent: format!("Agent: {agent}"),
@@ -200,8 +197,8 @@ fn compute_labels(stale_secs: u64, registry_path: &str, cfg: &Config) -> Labels 
     }
 }
 
-fn domain_labels(registry_path: &str, cfg: &Config) -> Vec<String> {
-    match registry_view::load(registry_path, cfg) {
+fn domain_labels(cfg: &Config) -> Vec<String> {
+    match registry_view::load(&cfg.default_registry_path, cfg) {
         registry_view::RegistryView::Loaded(entries) => entries
             .into_iter()
             .map(|e| format!("{} → {}", e.hostname, e.aliases.join(", ")))
@@ -361,6 +358,13 @@ mod tests {
             id
         ));
         std::fs::create_dir_all(&dir).unwrap();
+        struct Guard(std::path::PathBuf);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _guard = Guard(dir.clone());
         let content = r#"[domains]
 "accounts.example.com" = ["Example Inc", "example.com"]
 "#;
@@ -368,21 +372,28 @@ mod tests {
         std::fs::write(&good, content).unwrap();
 
         assert_eq!(
-            domain_labels(good.to_str().unwrap(), &cfg),
+            domain_labels(&Config {
+                default_registry_path: good.to_string_lossy().into_owned(),
+                ..cfg
+            }),
             vec!["accounts.example.com → Example Inc, example.com".to_string()]
         );
 
         assert_eq!(
-            domain_labels(dir.join("missing.toml").to_str().unwrap(), &cfg),
+            domain_labels(&Config {
+                default_registry_path: dir.join("missing.toml").to_string_lossy().into_owned(),
+                ..Config::default()
+            }),
             vec!["Domain registry: none".to_string()]
         );
 
         let bad = dir.join("bad.toml");
         std::fs::write(&bad, "not toml [[[").unwrap();
-        let labels = domain_labels(bad.to_str().unwrap(), &cfg);
+        let labels = domain_labels(&Config {
+            default_registry_path: bad.to_string_lossy().into_owned(),
+            ..Config::default()
+        });
         assert_eq!(labels.len(), 1);
         assert!(labels[0].starts_with("Domain registry: "));
-
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

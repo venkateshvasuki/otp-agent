@@ -17,7 +17,7 @@ pub struct DomainEntry {
 pub enum RegistryView {
     /// Registry loaded; entries in sorted key order.
     Loaded(Vec<DomainEntry>),
-    /// No registry file, no `[domains]` table, or no entries.
+    /// No registry file, or an empty `[domains]` table with no entries.
     None,
     /// Present but unreadable or malformed.
     Error(String),
@@ -46,8 +46,11 @@ pub fn load(raw_path: &str, cfg: &Config) -> RegistryView {
         Err(e) => return RegistryView::Error(e.to_string()),
     };
 
+    // The engine validation above guarantees `[domains]` is a table with
+    // valid array-valued entries, so this branch is unreachable in practice;
+    // keep it as a defensive guard rather than an unwrap.
     let Some(domains) = parsed.get("domains").and_then(|d| d.as_table()) else {
-        return RegistryView::None;
+        return RegistryView::Error("missing [domains] table".to_string());
     };
 
     let entries: Vec<DomainEntry> = domains
