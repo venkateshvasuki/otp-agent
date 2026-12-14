@@ -13,6 +13,7 @@ use otp_readers::gmail::GmailReader;
 use otp_readers::mail::MailReader;
 use otp_readers::messages::MessagesReader;
 use std::io;
+use strum::Display;
 
 /// CLI entry point for `otp-host`.
 #[derive(Debug, Parser)]
@@ -54,24 +55,13 @@ pub struct ValidateArgs {
 }
 
 /// The OTP sources the `get` subcommand can query.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Display)]
+#[strum(serialize_all = "lowercase")]
 pub enum SourceFilter {
     Messages,
     Mail,
     Gmail,
     All,
-}
-
-impl std::fmt::Display for SourceFilter {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let s = match self {
-            SourceFilter::Messages => "messages",
-            SourceFilter::Mail => "mail",
-            SourceFilter::Gmail => "gmail",
-            SourceFilter::All => "all",
-        };
-        f.write_str(s)
-    }
 }
 
 /// Arguments for the `get` subcommand.
