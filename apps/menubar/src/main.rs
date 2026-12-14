@@ -141,6 +141,7 @@ impl MenubarApp {
         let labels = compute_labels(
             self.cfg.status_stale_seconds,
             &self.cfg.default_registry_path,
+            &self.cfg,
         );
         let new_menu = add_menu_items(Menu::new(), &labels);
 
@@ -164,12 +165,14 @@ fn add_menu_items(menu: Menu, labels: &Labels) -> Menu {
         .expect("menu append");
     menu.append(&MenuItem::new(&labels.gmail, false, None))
         .expect("menu append");
-    menu.append(&PredefinedMenuItem::separator())
-        .expect("menu append");
     // Domain aliases: disabled items, read-only; never edited.
-    for label in &labels.domains {
-        menu.append(&MenuItem::new(label, false, None))
+    if !labels.domains.is_empty() {
+        menu.append(&PredefinedMenuItem::separator())
             .expect("menu append");
+        for label in &labels.domains {
+            menu.append(&MenuItem::new(label, false, None))
+                .expect("menu append");
+        }
     }
     menu.append(&PredefinedMenuItem::separator())
         .expect("menu append");
@@ -178,14 +181,14 @@ fn add_menu_items(menu: Menu, labels: &Labels) -> Menu {
     menu
 }
 
-fn compute_labels(stale_secs: u64, registry_path: &str) -> Labels {
+fn compute_labels(stale_secs: u64, registry_path: &str, cfg: &Config) -> Labels {
     let doc = status::read();
     let now = current_epoch();
 
     let (agent, chrome) = host_derived(&doc, now, stale_secs);
     let (messages, mail) = access_derived(&doc, now, stale_secs);
     let gmail = gmail_label(&doc, now, stale_secs);
-    let domains = domain_labels(registry_path);
+    let domains = domain_labels(registry_path, cfg);
 
     Labels {
         agent: format!("Agent: {agent}"),
@@ -197,8 +200,8 @@ fn compute_labels(stale_secs: u64, registry_path: &str) -> Labels {
     }
 }
 
-fn domain_labels(registry_path: &str) -> Vec<String> {
-    match registry_view::load(registry_path) {
+fn domain_labels(registry_path: &str, cfg: &Config) -> Vec<String> {
+    match registry_view::load(registry_path, cfg) {
         registry_view::RegistryView::Loaded(entries) => entries
             .into_iter()
             .map(|e| format!("{} → {}", e.hostname, e.aliases.join(", ")))
@@ -343,5 +346,43 @@ mod tests {
         );
         assert_eq!(gmail_label(&doc(None, Some(now - 31)), now, 30), "unknown");
         assert_eq!(gmail_label(&doc(None, None), now, 30), "not configured");
+    }
+
+    #[test]
+    fn domain_labels_formats_loaded_none_and_error() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let cfg = Config::default();
+
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "menubar_domain_labels_{}_{}",
+            std::process::id(),
+            id
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let content = r#"[domains]
+"accounts.example.com" = ["Example Inc", "example.com"]
+"#;
+        let good = dir.join("domains.toml");
+        std::fs::write(&good, content).unwrap();
+
+        assert_eq!(
+            domain_labels(good.to_str().unwrap(), &cfg),
+            vec!["accounts.example.com → Example Inc, example.com".to_string()]
+        );
+
+        assert_eq!(
+            domain_labels(dir.join("missing.toml").to_str().unwrap(), &cfg),
+            vec!["Domain registry: none".to_string()]
+        );
+
+        let bad = dir.join("bad.toml");
+        std::fs::write(&bad, "not toml [[[").unwrap();
+        let labels = domain_labels(bad.to_str().unwrap(), &cfg);
+        assert_eq!(labels.len(), 1);
+        assert!(labels[0].starts_with("Domain registry: "));
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
