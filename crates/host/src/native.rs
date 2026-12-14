@@ -80,20 +80,15 @@ fn handle_request(payload: &str, cfg: &Config) -> RetrievalOutcome {
 /// Load the registry, query both sources, merge, and run the engine.
 ///
 /// When the first attempt yields `no_matching_otp`, the host retries with
-/// increasing backoff (1s, 2s, 4s, …) up to the server-capped wait window.
+/// doubling backoff from `retry_initial_backoff_secs` up to the server-capped
+/// wait window.
 /// `otp_expired` and `ambiguous_otp` are final and are returned immediately.
 fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
     // Design §5: server-side caps regardless of what the extension requests;
     // an omitted window falls back to the configured default.
     let mut capped_req = req.clone();
-    if capped_req.max_age_seconds.is_none() {
-        capped_req.max_age_seconds = Some(cfg.default_max_age_seconds);
-    }
-    if let Some(age) = capped_req.max_age_seconds {
-        if age > cfg.server_max_age_seconds {
-            capped_req.max_age_seconds = Some(cfg.server_max_age_seconds);
-        }
-    }
+    let resolved_age = capped_req.resolved_max_age(cfg.default_max_age_seconds);
+    capped_req.max_age_seconds = Some(resolved_age.min(cfg.server_max_age_seconds));
     if capped_req.wait_seconds > cfg.server_max_wait_seconds {
         capped_req.wait_seconds = cfg.server_max_wait_seconds;
     }
@@ -131,7 +126,8 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
         else {
             return outcome;
         };
-        let mut backoff = std::time::Duration::from_secs(cfg.retry_initial_backoff_secs);
+        // A zero backoff would busy-loop until the window expires.
+        let mut backoff = std::time::Duration::from_secs(cfg.retry_initial_backoff_secs.max(1));
         let mut attempts: u32 = 0;
 
         loop {

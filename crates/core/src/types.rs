@@ -92,6 +92,14 @@ pub struct OtpRequest {
     pub wait_seconds: u64,
 }
 
+impl OtpRequest {
+    /// The effective age window: the request's value, or the configured
+    /// default when the request omits one.
+    pub fn resolved_max_age(&self, default_max_age_seconds: u64) -> u64 {
+        self.max_age_seconds.unwrap_or(default_max_age_seconds)
+    }
+}
+
 /// The outcome of an OTP retrieval — success or a structured error.
 #[derive(Clone, Serialize)]
 pub struct RetrievalOutcome {

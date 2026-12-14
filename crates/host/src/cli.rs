@@ -88,7 +88,8 @@ pub struct GetArgs {
     #[arg(long, value_name = "PATH")]
     pub mail_path: Option<String>,
 
-    /// Path to the Gmail OAuth token file (defaults to ~/.config/otp-agent/gmail.token).
+    /// Path to the Gmail OAuth token file (defaults to the configured
+    /// default_gmail_token_path).
     #[arg(long, value_name = "PATH")]
     pub gmail_token: Option<String>,
 

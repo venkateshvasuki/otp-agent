@@ -38,8 +38,7 @@ pub fn retrieve(
         None => return RetrievalOutcome::failure(OtpError::DomainNotConfigured),
     };
 
-    // An omitted request window falls back to the configured default.
-    let max_age = req.max_age_seconds.unwrap_or(cfg.default_max_age_seconds);
+    let max_age = req.resolved_max_age(cfg.default_max_age_seconds);
 
     let window = TimeWindow {
         max_age_seconds: max_age,
@@ -344,6 +343,28 @@ mod tests {
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "otp_expired");
         assert_eq!(outcome.error, Some(OtpError::OtpExpired));
+    }
+
+    #[test]
+    fn omitted_max_age_uses_configured_default() {
+        let cfg = Config {
+            default_max_age_seconds: 10,
+            ..test_cfg()
+        };
+        let reg = test_registry(&cfg);
+        let req = OtpRequest {
+            action: Action::GetOtp,
+            domain: "example.com".into(),
+            max_age_seconds: None,
+            wait_seconds: 0,
+        };
+        // A 30 s old message is outside the configured 10 s window; a
+        // regression to any larger hardcoded default would match it.
+        let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP: 123456", 30)];
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "otp_expired");
     }
 
     // ── domain not configured ──
