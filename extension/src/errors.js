@@ -26,11 +26,12 @@ export function isKnownError(msg) {
 /**
  * Surface a host error response to the console without throwing.
  * Only catalog messages are logged; unknown or missing messages
- * use a non-code sentinel.
- * @param {{ ok?: boolean, message?: unknown } | null | undefined} response
+ * use a non-code sentinel. The typed `error` field wins; `message`
+ * is the fallback for hosts that predate it.
+ * @param {{ ok?: boolean, error?: unknown, message?: unknown } | null | undefined} response
  */
 export function surfaceError(response) {
-  const raw = response && response.message;
+  const raw = response && (response.error ?? response.message);
   const msg = isKnownError(raw) ? raw : "unknown_error";
   console.debug("OTP Agent:", msg);
 }
