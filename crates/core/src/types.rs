@@ -7,16 +7,20 @@ use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
 
 /// The action a request asks the host to perform.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display, EnumString)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum Action {
     GetOtp,
 }
 
 /// Delivery source of an OTP message.
+///
+/// `ascii_case_insensitive` lets raw data like chat.db's `SMS` service
+/// value parse through `FromStr`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display, EnumString)]
 #[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
+#[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 pub enum Source {
     Imessage,
     Sms,
@@ -109,6 +113,31 @@ pub struct RetrievalOutcome {
     pub message: String,
 }
 
+impl RetrievalOutcome {
+    /// A failure outcome: the typed error and its catalog message, in one
+    /// place, so the ok↔error↔message invariant cannot be broken by hand.
+    pub fn failure(err: OtpError) -> Self {
+        Self {
+            ok: false,
+            code: None,
+            source: None,
+            error: Some(err),
+            message: err.message().to_string(),
+        }
+    }
+
+    /// A success outcome carrying the unique code and its source.
+    pub fn success(code: String, source: Option<Source>) -> Self {
+        Self {
+            ok: true,
+            code: Some(code),
+            source,
+            error: None,
+            message: "One matching recent code found".to_string(),
+        }
+    }
+}
+
 impl std::fmt::Debug for RetrievalOutcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RetrievalOutcome")
@@ -153,6 +182,33 @@ mod tests {
     fn source_serde_rejects_unknown() {
         assert!(serde_json::from_str::<Source>("\"unknown\"").is_err());
         assert!(serde_json::from_str::<Source>("\"IMESSAGE\"").is_err());
+    }
+
+    #[test]
+    fn source_from_str_is_case_insensitive() {
+        // chat.db's service value is raw data ("SMS"); parsing must match it.
+        let parsed: Source = "SMS".parse().unwrap();
+        assert_eq!(parsed, Source::Sms);
+        let parsed: Source = "imessage".parse().unwrap();
+        assert_eq!(parsed, Source::Imessage);
+        assert!("unknown".parse::<Source>().is_err());
+    }
+
+    #[test]
+    fn action_serde_roundtrips() {
+        let json = serde_json::to_string(&Action::GetOtp).unwrap();
+        assert_eq!(json, "\"get_otp\"");
+        let parsed: Action = serde_json::from_str("\"get_otp\"").unwrap();
+        assert_eq!(parsed, Action::GetOtp);
+        assert!(serde_json::from_str::<Action>("\"unknown_action\"").is_err());
+    }
+
+    #[test]
+    fn action_strum_roundtrips() {
+        assert_eq!(Action::GetOtp.to_string(), "get_otp");
+        let parsed: Action = "get_otp".parse().unwrap();
+        assert_eq!(parsed, Action::GetOtp);
+        assert!("unknown_action".parse::<Action>().is_err());
     }
 
     #[test]

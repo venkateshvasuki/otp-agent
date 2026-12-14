@@ -35,15 +35,7 @@ pub fn retrieve(
 ) -> RetrievalOutcome {
     let aliases = match registry.lookup(&req.domain) {
         Some(a) => a,
-        None => {
-            return RetrievalOutcome {
-                ok: false,
-                code: None,
-                source: None,
-                error: Some(OtpError::DomainNotConfigured),
-                message: OtpError::DomainNotConfigured.message().to_string(),
-            };
-        }
+        None => return RetrievalOutcome::failure(OtpError::DomainNotConfigured),
     };
 
     let window = TimeWindow {
@@ -77,13 +69,7 @@ pub fn retrieve(
                 (1, Some(e)) => e,
                 _ => OtpError::MessagesDbUnavailable,
             };
-            return RetrievalOutcome {
-                ok: false,
-                code: None,
-                source: None,
-                error: Some(err),
-                message: err.message().to_string(),
-            };
+            return RetrievalOutcome::failure(err);
         }
     }
 
@@ -112,13 +98,7 @@ pub fn retrieve(
     }
 
     if !any_domain_match {
-        return RetrievalOutcome {
-            ok: false,
-            code: None,
-            source: None,
-            error: Some(OtpError::NoMatchingOtp),
-            message: OtpError::NoMatchingOtp.message().to_string(),
-        };
+        return RetrievalOutcome::failure(OtpError::NoMatchingOtp);
     }
 
     classify(fresh_codes, fresh_source, any_expired)
@@ -154,32 +134,14 @@ fn classify(fresh: HashSet<String>, source: Option<Source>, any_expired: bool) -
         } else {
             OtpError::NoMatchingOtp
         };
-        return RetrievalOutcome {
-            ok: false,
-            code: None,
-            source: None,
-            error: Some(err),
-            message: err.message().to_string(),
-        };
+        return RetrievalOutcome::failure(err);
     }
 
     if count == 1 {
-        return RetrievalOutcome {
-            ok: true,
-            code: Some(codes.into_iter().next().unwrap_or_default()),
-            source,
-            error: None,
-            message: "One matching recent code found".to_string(),
-        };
+        return RetrievalOutcome::success(codes.into_iter().next().unwrap_or_default(), source);
     }
 
-    RetrievalOutcome {
-        ok: false,
-        code: None,
-        source: None,
-        error: Some(OtpError::AmbiguousOtp),
-        message: OtpError::AmbiguousOtp.message().to_string(),
-    }
+    RetrievalOutcome::failure(OtpError::AmbiguousOtp)
 }
 
 /// Returns the current Unix epoch second.
@@ -257,6 +219,7 @@ mod tests {
         assert_eq!(outcome.code.as_deref(), Some("123456"));
         assert_eq!(outcome.source, Some(Source::Sms));
         assert_eq!(outcome.message, "One matching recent code found");
+        assert_eq!(outcome.error, None);
     }
 
     #[test]
@@ -275,6 +238,7 @@ mod tests {
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("888888"));
         assert_eq!(outcome.source, Some(Source::Mail));
+        assert_eq!(outcome.error, None);
     }
 
     // ── no candidate → no_matching_otp ──
@@ -288,6 +252,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
+        assert_eq!(outcome.error, Some(OtpError::NoMatchingOtp));
         assert!(outcome.code.is_none());
     }
 
@@ -301,6 +266,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
+        assert_eq!(outcome.error, Some(OtpError::NoMatchingOtp));
     }
 
     #[test]
@@ -318,6 +284,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
+        assert_eq!(outcome.error, Some(OtpError::NoMatchingOtp));
     }
 
     // ── 2+ distinct codes → ambiguous_otp ──
@@ -337,6 +304,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "ambiguous_otp");
+        assert_eq!(outcome.error, Some(OtpError::AmbiguousOtp));
     }
 
     #[test]
@@ -357,6 +325,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "ambiguous_otp");
+        assert_eq!(outcome.error, Some(OtpError::AmbiguousOtp));
     }
 
     // ── only expired → otp_expired ──
@@ -371,6 +340,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "otp_expired");
+        assert_eq!(outcome.error, Some(OtpError::OtpExpired));
     }
 
     // ── domain not configured ──
@@ -390,6 +360,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "domain_not_configured");
+        assert_eq!(outcome.error, Some(OtpError::DomainNotConfigured));
     }
 
     // ── deduplication: same code from multiple messages → one result ──
@@ -407,6 +378,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("123456"));
+        assert_eq!(outcome.error, None);
     }
 
     // ── freshness: mixed fresh and expired, fresh wins ──
@@ -424,6 +396,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("444444"));
+        assert_eq!(outcome.error, None);
     }
 
     // ── subdomain alias match ──
@@ -443,6 +416,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("777777"));
+        assert_eq!(outcome.error, None);
     }
 
     // ── reader error propagation ──
@@ -464,6 +438,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "mail_unavailable");
+        assert_eq!(outcome.error, Some(OtpError::MailUnavailable));
     }
 
     #[test]
@@ -497,6 +472,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, readers, &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "messages_db_unavailable");
+        assert_eq!(outcome.error, Some(OtpError::MessagesDbUnavailable));
     }
 
     // ── panicking reader degrades like a failed one ──
