@@ -96,6 +96,18 @@ fn get_unsupported_source_returns_invalid_request() {
 }
 
 #[test]
+fn get_gmail_source_without_token_returns_access_denied() {
+    let mut args = get_args("accounts.example.com");
+    args.source = "gmail".to_string();
+    args.gmail_token = Some("/nonexistent/gmail-token".to_string());
+    let cfg = Config::default();
+    let outcome = execute_get(&args, &cfg);
+
+    assert!(!outcome.ok);
+    assert_eq!(outcome.message, "access_denied");
+}
+
+#[test]
 fn get_missing_registry_returns_invalid_request() {
     let mut args = get_args("accounts.example.com");
     args.registry = Some("/nonexistent/path/registry.toml".to_string());

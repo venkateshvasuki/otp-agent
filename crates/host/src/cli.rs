@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 //! CLI argument parsing for the otp-host binary.
-//! Supports `otp-host get --domain <HOST> --source messages|mail|all`.
+//! Supports `otp-host get --domain <HOST> --source messages|mail|gmail|all`.
 
 use clap::{Args, Parser, Subcommand};
 use otp_core::config::Config;
@@ -112,6 +112,12 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         Err(e) => return failure(e),
     };
 
+    let token_path = expand_path(
+        args.gmail_token
+            .as_deref()
+            .unwrap_or(otp_readers::gmail::DEFAULT_TOKEN_PATH),
+    );
+
     let readers: Vec<Box<dyn SourceReader>> = match args.source.as_str() {
         "messages" => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
@@ -122,21 +128,11 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
             vec![Box::new(MailReader::new(mail))]
         }
         "gmail" => {
-            let token_path = expand_path(
-                args.gmail_token
-                    .as_deref()
-                    .unwrap_or(otp_readers::gmail::DEFAULT_TOKEN_PATH),
-            );
             vec![Box::new(GmailReader::new(token_path, cfg.clone()))]
         }
         "all" => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
-            let token_path = expand_path(
-                args.gmail_token
-                    .as_deref()
-                    .unwrap_or(otp_readers::gmail::DEFAULT_TOKEN_PATH),
-            );
             vec![
                 Box::new(MessagesReader::new(db, cfg.clone())) as Box<dyn SourceReader>,
                 Box::new(MailReader::new(mail)) as Box<dyn SourceReader>,
