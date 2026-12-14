@@ -13,7 +13,7 @@ use otp_readers::gmail::GmailReader;
 use otp_readers::mail::MailReader;
 use otp_readers::messages::MessagesReader;
 use std::io;
-use strum::Display;
+use strum::{Display, EnumString};
 
 /// CLI entry point for `otp-host`.
 #[derive(Debug, Parser)]
@@ -55,7 +55,7 @@ pub struct ValidateArgs {
 }
 
 /// The OTP sources the `get` subcommand can query.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Display, EnumString)]
 #[strum(serialize_all = "lowercase")]
 pub enum SourceFilter {
     Messages,
@@ -100,17 +100,6 @@ pub struct GetArgs {
     pub debug: bool,
 }
 
-/// Build a failure outcome for a given error variant.
-fn failure(err: OtpError) -> RetrievalOutcome {
-    RetrievalOutcome {
-        ok: false,
-        code: None,
-        source: None,
-        error: Some(err),
-        message: err.message().to_string(),
-    }
-}
-
 /// Execute the `get` command: load registry, query sources, merge, run engine.
 pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
     let registry_path = expand_path(
@@ -121,7 +110,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
 
     let registry = match load_registry_file(&registry_path, cfg) {
         Ok(r) => r,
-        Err(e) => return failure(e),
+        Err(e) => return RetrievalOutcome::failure(e),
     };
 
     let token_path = expand_path(
@@ -207,4 +196,19 @@ fn expand_path(path: &str) -> String {
         }
     }
     path.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_filter_display_matches_clap_values() {
+        for variant in SourceFilter::value_variants() {
+            let possible = variant
+                .to_possible_value()
+                .expect("variant has a clap value");
+            assert_eq!(variant.to_string(), possible.get_name());
+        }
+    }
 }

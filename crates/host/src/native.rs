@@ -32,17 +32,6 @@ pub fn run_native_loop() {
     serve(&mut stdin.lock(), &mut stdout.lock(), &cfg);
 }
 
-/// Build a fail-closed RetrievalOutcome from an OtpError.
-fn failure(err: OtpError) -> RetrievalOutcome {
-    RetrievalOutcome {
-        ok: false,
-        code: None,
-        source: None,
-        error: Some(err),
-        message: err.message().to_string(),
-    }
-}
-
 /// Serve the Native Messaging protocol on generic reader/writer.
 pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
     loop {
@@ -51,7 +40,7 @@ pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
             Ok(None) => break,
             Err(_) => {
                 eprintln!("native host: protocol read error, sending invalid_request");
-                let resp = failure(OtpError::InvalidRequest);
+                let resp = RetrievalOutcome::failure(OtpError::InvalidRequest);
                 if let Ok(json) = serde_json::to_string(&resp) {
                     let _ = protocol::write_frame(writer, &json, cfg.max_frame_size);
                 }
@@ -61,7 +50,8 @@ pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
 
         let resp = handle_request(&frame, cfg);
         let json = serde_json::to_string(&resp).unwrap_or_else(|_| {
-            serde_json::to_string(&failure(OtpError::InvalidRequest)).unwrap_or_default()
+            serde_json::to_string(&RetrievalOutcome::failure(OtpError::InvalidRequest))
+                .unwrap_or_default()
         });
 
         if protocol::write_frame(writer, &json, cfg.max_frame_size).is_err() {
@@ -78,7 +68,7 @@ fn handle_request(payload: &str, cfg: &Config) -> RetrievalOutcome {
         // carry no message bodies, so it is safe to log.
         Err(e) => {
             eprintln!("native host: invalid request: {e}");
-            return failure(OtpError::InvalidRequest);
+            return RetrievalOutcome::failure(OtpError::InvalidRequest);
         }
     };
 
@@ -110,7 +100,7 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
                 "native host: registry load failed at {registry_path}: {}",
                 e.message()
             );
-            return failure(e);
+            return RetrievalOutcome::failure(e);
         }
     };
 
@@ -165,13 +155,7 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
             "native host: domain {}: wait window elapsed after {attempts} retry attempt(s), returning timeout",
             capped_req.domain
         );
-        return RetrievalOutcome {
-            ok: false,
-            code: None,
-            source: None,
-            error: Some(OtpError::Timeout),
-            message: OtpError::Timeout.message().to_string(),
-        };
+        return RetrievalOutcome::failure(OtpError::Timeout);
     }
 
     outcome
@@ -237,22 +221,20 @@ fn expand_path(path: &str) -> String {
 mod tests {
     use super::*;
 
-    fn outcome(err: OtpError) -> RetrievalOutcome {
-        RetrievalOutcome {
-            ok: false,
-            code: None,
-            source: None,
-            error: Some(err),
-            message: err.message().to_string(),
-        }
-    }
-
     #[test]
     fn no_match_and_source_failures_are_retryable() {
-        assert!(is_retryable(&outcome(OtpError::NoMatchingOtp)));
-        assert!(sources_down(&outcome(OtpError::MessagesDbUnavailable)));
-        assert!(sources_down(&outcome(OtpError::MailUnavailable)));
-        assert!(sources_down(&outcome(OtpError::AccessDenied)));
+        assert!(is_retryable(&RetrievalOutcome::failure(
+            OtpError::NoMatchingOtp
+        )));
+        assert!(sources_down(&RetrievalOutcome::failure(
+            OtpError::MessagesDbUnavailable
+        )));
+        assert!(sources_down(&RetrievalOutcome::failure(
+            OtpError::MailUnavailable
+        )));
+        assert!(sources_down(&RetrievalOutcome::failure(
+            OtpError::AccessDenied
+        )));
     }
 
     #[test]
@@ -264,7 +246,10 @@ mod tests {
             OtpError::Timeout,
             OtpError::InvalidRequest,
         ] {
-            assert!(!is_retryable(&outcome(err)), "{err:?} must not retry");
+            assert!(
+                !is_retryable(&RetrievalOutcome::failure(err)),
+                "{err:?} must not retry"
+            );
         }
     }
 }
