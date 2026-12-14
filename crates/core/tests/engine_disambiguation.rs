@@ -4,7 +4,7 @@ use common::StaticReader;
 use otp_core::config::Config;
 use otp_core::engine::retrieve;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RawMessage, Source};
+use otp_core::types::{Action, OtpRequest, RawMessage, Source};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn now() -> i64 {
@@ -30,11 +30,10 @@ fn registry(c: &Config) -> DomainRegistry {
 
 fn req(max_age_seconds: u64) -> OtpRequest {
     OtpRequest {
-        action: "get_otp".into(),
+        action: Action::GetOtp,
         domain: "example.com".into(),
         max_age_seconds,
         wait_seconds: 5,
-        delivery_hint: None,
     }
 }
 
@@ -249,11 +248,10 @@ fn domain_not_configured_returns_error() {
     let c = cfg();
     let reg = registry(&c);
     let r = OtpRequest {
-        action: "get_otp".into(),
+        action: Action::GetOtp,
         domain: "unknown.com".into(),
         max_age_seconds: 300,
         wait_seconds: 5,
-        delivery_hint: None,
     };
     let msgs = vec![msg(Source::Sms, "Someone", "OTP: 123456", 5)];
     let reader = StaticReader { msgs };

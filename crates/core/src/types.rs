@@ -2,8 +2,16 @@
 
 //! Shared types for the OTP retrieval protocol.
 
+use crate::error::OtpError;
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
+
+/// The action a request asks the host to perform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    GetOtp,
+}
 
 /// Delivery source of an OTP message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display, EnumString)]
@@ -80,14 +88,12 @@ fn default_max_age_seconds() -> u64 {
 /// rejecting the only request shape the client produces.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OtpRequest {
-    pub action: String,
+    pub action: Action,
     pub domain: String,
     #[serde(default = "default_max_age_seconds")]
     pub max_age_seconds: u64,
     #[serde(default)]
     pub wait_seconds: u64,
-    #[serde(default)]
-    pub delivery_hint: Option<String>,
 }
 
 /// The outcome of an OTP retrieval — success or a structured error.
@@ -96,6 +102,10 @@ pub struct RetrievalOutcome {
     pub ok: bool,
     pub code: Option<String>,
     pub source: Option<Source>,
+    /// Typed error reason; `None` on success. `message` stays the human
+    /// string; callers discriminate on this field, never on `message`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<OtpError>,
     pub message: String,
 }
 
@@ -105,6 +115,7 @@ impl std::fmt::Debug for RetrievalOutcome {
             .field("ok", &self.ok)
             .field("code", &self.code.as_ref().map(|_| "***"))
             .field("source", &self.source)
+            .field("error", &self.error)
             .field("message", &self.message)
             .finish()
     }
@@ -179,6 +190,7 @@ mod tests {
             ok: true,
             code: Some("123456".into()),
             source: Some(Source::Mail),
+            error: None,
             message: "One matching recent code found".into(),
         };
         let dbg = format!("{:?}", ok_resp);
@@ -190,6 +202,7 @@ mod tests {
             ok: false,
             code: None,
             source: None,
+            error: Some(OtpError::NoMatchingOtp),
             message: "no_matching_otp".into(),
         };
         let dbg = format!("{:?}", err_resp);
@@ -202,6 +215,7 @@ mod tests {
             ok: true,
             code: Some("123456".into()),
             source: Some(Source::Imessage),
+            error: None,
             message: "ok".into(),
         };
         let json = serde_json::to_string(&ok_resp).unwrap();
@@ -210,11 +224,16 @@ mod tests {
         assert_eq!(parsed["code"], "123456");
         assert_eq!(parsed["source"], "imessage");
         assert_eq!(parsed["message"], "ok");
+        assert!(
+            parsed.get("error").is_none(),
+            "success must not carry error"
+        );
 
         let err_resp = RetrievalOutcome {
             ok: false,
             code: None,
             source: None,
+            error: Some(OtpError::InvalidRequest),
             message: "invalid_request".into(),
         };
         let json = serde_json::to_string(&err_resp).unwrap();
@@ -223,5 +242,7 @@ mod tests {
         assert!(parsed["code"].is_null());
         assert!(parsed["source"].is_null());
         assert_eq!(parsed["message"], "invalid_request");
+        // The typed error rides the wire as its catalog string.
+        assert_eq!(parsed["error"], "invalid_request");
     }
 }

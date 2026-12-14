@@ -40,6 +40,7 @@ pub fn retrieve(
                 ok: false,
                 code: None,
                 source: None,
+                error: Some(OtpError::DomainNotConfigured),
                 message: OtpError::DomainNotConfigured.message().to_string(),
             };
         }
@@ -71,16 +72,17 @@ pub fn retrieve(
 
         if !any_ok {
             // One reader that failed always carries its own error; the folded
-            // message only applies when several readers failed.
-            let msg = match (readers.len(), last_err) {
-                (1, Some(e)) => e.message().to_string(),
-                _ => OtpError::MessagesDbUnavailable.message().to_string(),
+            // error only applies when several readers failed.
+            let err = match (readers.len(), last_err) {
+                (1, Some(e)) => e,
+                _ => OtpError::MessagesDbUnavailable,
             };
             return RetrievalOutcome {
                 ok: false,
                 code: None,
                 source: None,
-                message: msg,
+                error: Some(err),
+                message: err.message().to_string(),
             };
         }
     }
@@ -114,6 +116,7 @@ pub fn retrieve(
             ok: false,
             code: None,
             source: None,
+            error: Some(OtpError::NoMatchingOtp),
             message: OtpError::NoMatchingOtp.message().to_string(),
         };
     }
@@ -146,16 +149,17 @@ fn classify(fresh: HashSet<String>, source: Option<Source>, any_expired: bool) -
     let count = codes.len();
 
     if count == 0 {
-        let msg = if any_expired {
-            OtpError::OtpExpired.message()
+        let err = if any_expired {
+            OtpError::OtpExpired
         } else {
-            OtpError::NoMatchingOtp.message()
+            OtpError::NoMatchingOtp
         };
         return RetrievalOutcome {
             ok: false,
             code: None,
             source: None,
-            message: msg.to_string(),
+            error: Some(err),
+            message: err.message().to_string(),
         };
     }
 
@@ -164,6 +168,7 @@ fn classify(fresh: HashSet<String>, source: Option<Source>, any_expired: bool) -
             ok: true,
             code: Some(codes.into_iter().next().unwrap_or_default()),
             source,
+            error: None,
             message: "One matching recent code found".to_string(),
         };
     }
@@ -172,6 +177,7 @@ fn classify(fresh: HashSet<String>, source: Option<Source>, any_expired: bool) -
         ok: false,
         code: None,
         source: None,
+        error: Some(OtpError::AmbiguousOtp),
         message: OtpError::AmbiguousOtp.message().to_string(),
     }
 }
@@ -189,7 +195,7 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::registry::DomainRegistry;
-    use crate::types::{OtpRequest, RawMessage, Source};
+    use crate::types::{Action, OtpRequest, RawMessage, Source};
 
     struct StaticReader {
         msgs: Vec<RawMessage>,
@@ -217,11 +223,10 @@ mod tests {
 
     fn test_request(max_age: u64) -> OtpRequest {
         OtpRequest {
-            action: "get_otp".into(),
+            action: Action::GetOtp,
             domain: "example.com".into(),
             max_age_seconds: max_age,
             wait_seconds: 5,
-            delivery_hint: None,
         }
     }
 
@@ -375,11 +380,10 @@ mod tests {
         let cfg = test_cfg();
         let reg = test_registry(&cfg);
         let req = OtpRequest {
-            action: "get_otp".into(),
+            action: Action::GetOtp,
             domain: "unknown.com".into(),
             max_age_seconds: 300,
             wait_seconds: 5,
-            delivery_hint: None,
         };
         let msgs = vec![msg(Source::Sms, "Someone", "OTP: 123456", 5)];
         let reader = StaticReader { msgs };
@@ -447,7 +451,7 @@ mod tests {
 
     impl SourceReader for ErrReader {
         fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
-            Err(self.0.clone())
+            Err(self.0)
         }
     }
 
