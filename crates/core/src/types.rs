@@ -104,7 +104,7 @@ pub struct RetrievalOutcome {
     pub source: Option<Source>,
     /// Typed error reason; `None` on success. `message` stays the human
     /// string; callers discriminate on this field, never on `message`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<OtpError>,
     pub message: String,
 }

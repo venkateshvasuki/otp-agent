@@ -74,8 +74,10 @@ pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
 fn handle_request(payload: &str, cfg: &Config) -> RetrievalOutcome {
     let req: OtpRequest = match serde_json::from_str(payload) {
         Ok(r) => r,
-        Err(_) => {
-            eprintln!("native host: malformed JSON request");
+        // The serde error names the bad variant/type only; request frames
+        // carry no message bodies, so it is safe to log.
+        Err(e) => {
+            eprintln!("native host: invalid request: {e}");
             return failure(OtpError::InvalidRequest);
         }
     };

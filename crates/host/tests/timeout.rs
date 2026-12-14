@@ -118,7 +118,6 @@ fn wait_window_no_match_returns_timeout() {
         "domain": "accounts.example.com",
         "max_age_seconds": 1,
         "wait_seconds": 2,
-        "delivery_hint": null
     })
     .to_string();
 
@@ -163,7 +162,6 @@ fn zero_wait_seconds_no_retry() {
         "domain": "accounts.example.com",
         "max_age_seconds": 1,
         "wait_seconds": 0,
-        "delivery_hint": null
     })
     .to_string();
 
@@ -205,7 +203,6 @@ fn wait_seconds_clamped_to_server_cap() {
         "domain": "accounts.example.com",
         "max_age_seconds": 1,
         "wait_seconds": 5,
-        "delivery_hint": null
     })
     .to_string();
 
@@ -254,7 +251,6 @@ fn ambiguous_otp_is_final_without_retry() {
         "domain": "accounts.example.com",
         "max_age_seconds": 300,
         "wait_seconds": 2,
-        "delivery_hint": null
     })
     .to_string();
 

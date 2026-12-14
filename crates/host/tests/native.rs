@@ -119,7 +119,7 @@ fn write_failure_exits_cleanly() {
 
 #[test]
 fn unknown_action_returns_invalid_request() {
-    let request = r#"{"action":"unknown_action","domain":"example.com","max_age_seconds":300,"wait_seconds":0,"delivery_hint":null}"#;
+    let request = r#"{"action":"unknown_action","domain":"example.com","max_age_seconds":300,"wait_seconds":0}"#;
     let mut frame_buf = Vec::new();
     write_frame(&mut frame_buf, request, MAX_FRAME_SIZE).unwrap();
 
@@ -168,7 +168,6 @@ fn unknown_domain_returns_domain_not_configured() {
         "domain": "unknown.example.com",
         "max_age_seconds": 300,
         "wait_seconds": 0,
-        "delivery_hint": null
     })
     .to_string();
 
@@ -213,7 +212,6 @@ fn known_domain_returns_otp_code() {
         "domain": "accounts.example.com",
         "max_age_seconds": 31_536_000,
         "wait_seconds": 0,
-        "delivery_hint": null
     })
     .to_string();
 
@@ -281,7 +279,6 @@ fn messages_unavailable_mail_succeeds() {
         "domain": "accounts.example.com",
         "max_age_seconds": 31_536_000,
         "wait_seconds": 0,
-        "delivery_hint": null
     })
     .to_string();
 
