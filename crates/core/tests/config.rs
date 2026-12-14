@@ -30,6 +30,8 @@ fn user_override_toml_changes_value() {
 messages_limit = 200
 context_window_bytes = 40
 otp_keywords = ["otp", "code"]
+gmail_timeout_secs = 20
+default_gmail_token_path = "/tmp/custom-gmail-token"
 "#;
     std::fs::write(&user_config, user_toml).unwrap();
 
@@ -38,6 +40,8 @@ otp_keywords = ["otp", "code"]
     assert_eq!(cfg.context_window_bytes, 40);
     assert_eq!(cfg.otp_keywords, vec!["otp", "code"]);
     assert_eq!(cfg.non_otp_terms.len(), 8);
+    assert_eq!(cfg.gmail_timeout_secs, 20);
+    assert_eq!(cfg.default_gmail_token_path, "/tmp/custom-gmail-token");
 
     let _ = std::fs::remove_dir_all(&fake_home);
 }

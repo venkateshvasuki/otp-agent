@@ -1,13 +1,9 @@
+mod common;
+use common::frame_cap;
 use std::io::{self, Cursor, Read};
 
-use otp_core::config::Config;
 use otp_core::error::OtpError;
 use otp_host::protocol;
-
-/// The frame cap the tests exercise: the committed config value.
-fn frame_cap() -> u32 {
-    Config::default().max_frame_size
-}
 
 /// Helper: encode a JSON string into a length-prefixed frame buffer.
 #[allow(clippy::unwrap_used)]

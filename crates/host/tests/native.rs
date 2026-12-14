@@ -1,3 +1,6 @@
+mod common;
+use common::frame_cap;
+
 use std::fs;
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -5,11 +8,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use otp_core::config::Config;
 use otp_host::native;
 use otp_host::protocol::{read_frame, write_frame};
-
-/// The frame cap the tests exercise: the committed config value.
-fn frame_cap() -> u32 {
-    Config::default().max_frame_size
-}
 
 /// A temp mail store whose `.emlx` mtime is "now".
 ///
