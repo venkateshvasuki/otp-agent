@@ -12,7 +12,7 @@ use otp_core::config::Config;
 use otp_core::engine::{self, SourceReader};
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RetrievalOutcome};
+use otp_core::types::{Action, OtpRequest, RetrievalOutcome};
 use otp_readers::mail::MailReader;
 use otp_readers::messages::MessagesReader;
 
@@ -38,6 +38,7 @@ fn failure(err: OtpError) -> RetrievalOutcome {
         ok: false,
         code: None,
         source: None,
+        error: Some(err),
         message: err.message().to_string(),
     }
 }
@@ -79,12 +80,8 @@ fn handle_request(payload: &str, cfg: &Config) -> RetrievalOutcome {
         }
     };
 
-    match req.action.as_str() {
-        "get_otp" => execute_get_otp(&req, cfg),
-        _ => {
-            eprintln!("native host: unknown action '{}'", req.action);
-            failure(OtpError::InvalidRequest)
-        }
+    match req.action {
+        Action::GetOtp => execute_get_otp(&req, cfg),
     }
 }
 
@@ -170,6 +167,7 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
             ok: false,
             code: None,
             source: None,
+            error: Some(OtpError::Timeout),
             message: OtpError::Timeout.message().to_string(),
         };
     }
@@ -184,15 +182,18 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
 /// `messages_db_unavailable`; a future single-reader path would surface
 /// these directly.
 fn sources_down(outcome: &RetrievalOutcome) -> bool {
-    outcome.message == OtpError::MessagesDbUnavailable.message()
-        || outcome.message == OtpError::MailUnavailable.message()
-        || outcome.message == OtpError::AccessDenied.message()
+    matches!(
+        outcome.error,
+        Some(OtpError::MessagesDbUnavailable)
+            | Some(OtpError::MailUnavailable)
+            | Some(OtpError::AccessDenied)
+    )
 }
 
 /// True when the outcome justifies retrying — no match yet, or sources
 /// were temporarily unavailable (the OTP may simply not have arrived).
 fn is_retryable(outcome: &RetrievalOutcome) -> bool {
-    outcome.message == OtpError::NoMatchingOtp.message() || sources_down(outcome)
+    matches!(outcome.error, Some(OtpError::NoMatchingOtp)) || sources_down(outcome)
 }
 
 fn build_readers(cfg: &Config) -> Vec<Box<dyn SourceReader>> {
@@ -234,35 +235,34 @@ fn expand_path(path: &str) -> String {
 mod tests {
     use super::*;
 
-    fn outcome(message: &str) -> RetrievalOutcome {
+    fn outcome(err: OtpError) -> RetrievalOutcome {
         RetrievalOutcome {
             ok: false,
             code: None,
             source: None,
-            message: message.to_string(),
+            error: Some(err),
+            message: err.message().to_string(),
         }
     }
 
     #[test]
     fn no_match_and_source_failures_are_retryable() {
-        assert!(is_retryable(&outcome(OtpError::NoMatchingOtp.message())));
-        assert!(sources_down(&outcome(
-            OtpError::MessagesDbUnavailable.message()
-        )));
-        assert!(sources_down(&outcome(OtpError::MailUnavailable.message())));
-        assert!(sources_down(&outcome(OtpError::AccessDenied.message())));
+        assert!(is_retryable(&outcome(OtpError::NoMatchingOtp)));
+        assert!(sources_down(&outcome(OtpError::MessagesDbUnavailable)));
+        assert!(sources_down(&outcome(OtpError::MailUnavailable)));
+        assert!(sources_down(&outcome(OtpError::AccessDenied)));
     }
 
     #[test]
     fn final_outcomes_are_not_retryable() {
-        for msg in [
-            OtpError::AmbiguousOtp.message(),
-            OtpError::OtpExpired.message(),
-            OtpError::DomainNotConfigured.message(),
-            OtpError::Timeout.message(),
-            OtpError::InvalidRequest.message(),
+        for err in [
+            OtpError::AmbiguousOtp,
+            OtpError::OtpExpired,
+            OtpError::DomainNotConfigured,
+            OtpError::Timeout,
+            OtpError::InvalidRequest,
         ] {
-            assert!(!is_retryable(&outcome(msg)), "{msg} must not retry");
+            assert!(!is_retryable(&outcome(err)), "{err:?} must not retry");
         }
     }
 }

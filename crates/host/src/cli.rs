@@ -3,12 +3,12 @@
 //! CLI argument parsing for the otp-host binary.
 //! Supports `otp-host get --domain <HOST> --source messages|mail|gmail|all`.
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use otp_core::config::Config;
 use otp_core::engine::{self, SourceReader};
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RetrievalOutcome};
+use otp_core::types::{Action, OtpRequest, RetrievalOutcome};
 use otp_readers::gmail::GmailReader;
 use otp_readers::mail::MailReader;
 use otp_readers::messages::MessagesReader;
@@ -53,6 +53,27 @@ pub struct ValidateArgs {
     pub path: String,
 }
 
+/// The OTP sources the `get` subcommand can query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SourceFilter {
+    Messages,
+    Mail,
+    Gmail,
+    All,
+}
+
+impl std::fmt::Display for SourceFilter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            SourceFilter::Messages => "messages",
+            SourceFilter::Mail => "mail",
+            SourceFilter::Gmail => "gmail",
+            SourceFilter::All => "all",
+        };
+        f.write_str(s)
+    }
+}
+
 /// Arguments for the `get` subcommand.
 #[derive(Debug, Args)]
 pub struct GetArgs {
@@ -60,9 +81,9 @@ pub struct GetArgs {
     #[arg(long, value_name = "HOST")]
     pub domain: String,
 
-    /// OTP source to query: "messages", "mail", "gmail", or "all" (concurrently).
-    #[arg(long, value_name = "SOURCE", default_value = "all")]
-    pub source: String,
+    /// OTP source to query.
+    #[arg(long, value_name = "SOURCE", value_enum, default_value_t = SourceFilter::All)]
+    pub source: SourceFilter,
 
     /// Maximum age of messages to consider, in seconds.
     #[arg(long, value_name = "SECONDS", default_value = "180")]
@@ -95,6 +116,7 @@ fn failure(err: OtpError) -> RetrievalOutcome {
         ok: false,
         code: None,
         source: None,
+        error: Some(err),
         message: err.message().to_string(),
     }
 }
@@ -118,19 +140,19 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
             .unwrap_or(otp_readers::gmail::DEFAULT_TOKEN_PATH),
     );
 
-    let readers: Vec<Box<dyn SourceReader>> = match args.source.as_str() {
-        "messages" => {
+    let readers: Vec<Box<dyn SourceReader>> = match args.source {
+        SourceFilter::Messages => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
             vec![Box::new(MessagesReader::new(db, cfg.clone()))]
         }
-        "mail" => {
+        SourceFilter::Mail => {
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
             vec![Box::new(MailReader::new(mail))]
         }
-        "gmail" => {
+        SourceFilter::Gmail => {
             vec![Box::new(GmailReader::new(token_path, cfg.clone()))]
         }
-        "all" => {
+        SourceFilter::All => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
             vec![
@@ -139,15 +161,13 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
                 Box::new(GmailReader::new(token_path, cfg.clone())) as Box<dyn SourceReader>,
             ]
         }
-        _ => return failure(OtpError::InvalidRequest),
     };
 
     let req = OtpRequest {
-        action: "get_otp".to_string(),
+        action: Action::GetOtp,
         domain: args.domain.clone(),
         max_age_seconds: args.max_age_seconds,
         wait_seconds: 0,
-        delivery_hint: None,
     };
 
     let reader_refs: Vec<&dyn SourceReader> = readers.iter().map(|r| r.as_ref()).collect();

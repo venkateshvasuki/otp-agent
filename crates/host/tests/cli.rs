@@ -2,7 +2,7 @@
 
 use otp_core::config::Config;
 use otp_core::types::Source;
-use otp_host::cli::{execute_get, GetArgs};
+use otp_host::cli::{execute_get, GetArgs, SourceFilter};
 use serde_json::Value;
 
 fn registry_path() -> String {
@@ -24,7 +24,7 @@ fn mail_store_path() -> String {
 fn get_args(domain: &str) -> GetArgs {
     GetArgs {
         domain: domain.to_string(),
-        source: "messages".to_string(),
+        source: SourceFilter::Messages,
         max_age_seconds: 365 * 86400,
         db_path: Some(messages_db_path()),
         mail_path: None,
@@ -85,20 +85,9 @@ fn get_unknown_domain_returns_error_json() {
 }
 
 #[test]
-fn get_unsupported_source_returns_invalid_request() {
-    let mut args = get_args("accounts.example.com");
-    args.source = "unknown".to_string();
-    let cfg = Config::default();
-    let outcome = execute_get(&args, &cfg);
-
-    assert!(!outcome.ok);
-    assert_eq!(outcome.message, "invalid_request");
-}
-
-#[test]
 fn get_gmail_source_without_token_returns_access_denied() {
     let mut args = get_args("accounts.example.com");
-    args.source = "gmail".to_string();
+    args.source = SourceFilter::Gmail;
     args.gmail_token = Some("/nonexistent/gmail-token".to_string());
     let cfg = Config::default();
     let outcome = execute_get(&args, &cfg);
@@ -165,7 +154,7 @@ fn outcome_json_never_includes_message_body() {
 #[test]
 fn get_source_all_fails_closed_when_sources_disagree() {
     let mut args = get_args("accounts.example.com");
-    args.source = "all".to_string();
+    args.source = SourceFilter::All;
     args.mail_path = Some(mail_store_path());
     let cfg = Config::default();
     let outcome = execute_get(&args, &cfg);
@@ -180,7 +169,7 @@ fn get_source_all_fails_closed_when_sources_disagree() {
 #[test]
 fn get_source_mail_returns_success() {
     let mut args = get_args("accounts.example.com");
-    args.source = "mail".to_string();
+    args.source = SourceFilter::Mail;
     args.mail_path = Some(mail_store_path());
     args.db_path = None;
     let cfg = Config::default();
@@ -196,7 +185,7 @@ fn get_source_mail_returns_success() {
 #[test]
 fn get_source_mail_nonexistent_store_returns_error() {
     let mut args = get_args("accounts.example.com");
-    args.source = "mail".to_string();
+    args.source = SourceFilter::Mail;
     args.mail_path = Some("/nonexistent/mail/store".to_string());
     args.db_path = None;
     let cfg = Config::default();
@@ -211,7 +200,7 @@ fn get_source_mail_nonexistent_store_returns_error() {
 #[test]
 fn get_source_all_mail_unavailable_messages_succeeds() {
     let mut args = get_args("accounts.example.com");
-    args.source = "all".to_string();
+    args.source = SourceFilter::All;
     args.mail_path = Some("/nonexistent/mail/store".to_string());
     let cfg = Config::default();
     let outcome = execute_get(&args, &cfg);
@@ -225,7 +214,7 @@ fn get_source_all_mail_unavailable_messages_succeeds() {
 #[test]
 fn get_source_all_both_unavailable_returns_fail_closed() {
     let mut args = get_args("accounts.example.com");
-    args.source = "all".to_string();
+    args.source = SourceFilter::All;
     args.db_path = Some("/nonexistent/chat.db".to_string());
     args.mail_path = Some("/nonexistent/mail/store".to_string());
     let cfg = Config::default();
