@@ -1282,6 +1282,7 @@ dependencies = [
  "otp-core",
  "serde",
  "serde_json",
+ "toml",
  "tray-icon",
  "winit",
 ]

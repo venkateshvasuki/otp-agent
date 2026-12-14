@@ -12,6 +12,7 @@ use winit::application::ApplicationHandler;
 use winit::event::StartCause;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 
+mod registry_view;
 mod status;
 
 use otp_core::config::Config;
@@ -70,6 +71,7 @@ impl MenubarApp {
             messages: "Messages: …".into(),
             mail: "Mail: …".into(),
             gmail: "Gmail: …".into(),
+            domains: Vec::new(),
         };
         add_menu_items(Menu::new(), &labels)
     }
@@ -136,7 +138,10 @@ impl MenubarApp {
     }
 
     fn refresh_menu(&mut self) {
-        let labels = compute_labels(self.cfg.status_stale_seconds);
+        let labels = compute_labels(
+            self.cfg.status_stale_seconds,
+            &self.cfg.default_registry_path,
+        );
         let new_menu = add_menu_items(Menu::new(), &labels);
 
         if let Some(ref tray) = self.tray {
@@ -161,18 +166,26 @@ fn add_menu_items(menu: Menu, labels: &Labels) -> Menu {
         .expect("menu append");
     menu.append(&PredefinedMenuItem::separator())
         .expect("menu append");
+    // Domain aliases: disabled items, read-only; never edited.
+    for label in &labels.domains {
+        menu.append(&MenuItem::new(label, false, None))
+            .expect("menu append");
+    }
+    menu.append(&PredefinedMenuItem::separator())
+        .expect("menu append");
     menu.append(&PredefinedMenuItem::quit(None))
         .expect("menu append");
     menu
 }
 
-fn compute_labels(stale_secs: u64) -> Labels {
+fn compute_labels(stale_secs: u64, registry_path: &str) -> Labels {
     let doc = status::read();
     let now = current_epoch();
 
     let (agent, chrome) = host_derived(&doc, now, stale_secs);
     let (messages, mail) = access_derived(&doc, now, stale_secs);
     let gmail = gmail_label(&doc, now, stale_secs);
+    let domains = domain_labels(registry_path);
 
     Labels {
         agent: format!("Agent: {agent}"),
@@ -180,6 +193,20 @@ fn compute_labels(stale_secs: u64) -> Labels {
         messages: format!("Messages: {messages}"),
         mail: format!("Mail: {mail}"),
         gmail: format!("Gmail: {gmail}"),
+        domains,
+    }
+}
+
+fn domain_labels(registry_path: &str) -> Vec<String> {
+    match registry_view::load(registry_path) {
+        registry_view::RegistryView::Loaded(entries) => entries
+            .into_iter()
+            .map(|e| format!("{} → {}", e.hostname, e.aliases.join(", ")))
+            .collect(),
+        registry_view::RegistryView::None => vec!["Domain registry: none".to_string()],
+        registry_view::RegistryView::Error(msg) => {
+            vec![format!("Domain registry: {msg}")]
+        }
     }
 }
 
@@ -254,6 +281,7 @@ struct Labels {
     messages: String,
     mail: String,
     gmail: String,
+    domains: Vec<String>,
 }
 
 #[cfg(test)]
