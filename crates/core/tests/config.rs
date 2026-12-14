@@ -31,6 +31,10 @@ messages_limit = 200
 context_window_bytes = 40
 otp_keywords = ["otp", "code"]
 gmail_timeout_secs = 20
+gmail_max_body_bytes = 2097152
+retry_initial_backoff_secs = 2
+default_max_age_seconds = 60
+menubar_refresh_secs = 5
 default_gmail_token_path = "/tmp/custom-gmail-token"
 "#;
     std::fs::write(&user_config, user_toml).unwrap();
@@ -41,6 +45,10 @@ default_gmail_token_path = "/tmp/custom-gmail-token"
     assert_eq!(cfg.otp_keywords, vec!["otp", "code"]);
     assert_eq!(cfg.non_otp_terms.len(), 8);
     assert_eq!(cfg.gmail_timeout_secs, 20);
+    assert_eq!(cfg.gmail_max_body_bytes, 2097152);
+    assert_eq!(cfg.retry_initial_backoff_secs, 2);
+    assert_eq!(cfg.default_max_age_seconds, 60);
+    assert_eq!(cfg.menubar_refresh_secs, 5);
     assert_eq!(cfg.default_gmail_token_path, "/tmp/custom-gmail-token");
 
     let _ = std::fs::remove_dir_all(&fake_home);
