@@ -39,12 +39,24 @@ pub struct Config {
     pub server_max_wait_seconds: u64,
     #[serde(default = "default_status_stale_seconds")]
     pub status_stale_seconds: u64,
+    #[serde(default = "default_menubar_refresh_secs")]
+    pub menubar_refresh_secs: u64,
+    #[serde(default = "default_gmail_timeout_secs")]
+    pub gmail_timeout_secs: u64,
+    #[serde(default = "default_gmail_max_body_bytes")]
+    pub gmail_max_body_bytes: u64,
+    #[serde(default = "default_retry_initial_backoff_secs")]
+    pub retry_initial_backoff_secs: u64,
+    #[serde(default = "default_default_max_age_seconds")]
+    pub default_max_age_seconds: u64,
     #[serde(default)]
     pub default_db_path: String,
     #[serde(default)]
     pub default_mail_path: String,
     #[serde(default)]
     pub default_registry_path: String,
+    #[serde(default)]
+    pub default_gmail_token_path: String,
 }
 
 fn default_native_timeout_ms() -> u64 {
@@ -57,6 +69,26 @@ fn default_server_max_age_seconds() -> u64 {
 
 fn default_status_stale_seconds() -> u64 {
     30
+}
+
+fn default_menubar_refresh_secs() -> u64 {
+    3
+}
+
+fn default_gmail_timeout_secs() -> u64 {
+    10
+}
+
+fn default_gmail_max_body_bytes() -> u64 {
+    10 * 1024 * 1024
+}
+
+fn default_retry_initial_backoff_secs() -> u64 {
+    1
+}
+
+fn default_default_max_age_seconds() -> u64 {
+    180
 }
 
 fn default_server_max_wait_seconds() -> u64 {
@@ -155,6 +187,21 @@ fn merge(base: &mut Config, user: Config) {
     if user.status_stale_seconds != 0 {
         base.status_stale_seconds = user.status_stale_seconds;
     }
+    if user.menubar_refresh_secs != 0 {
+        base.menubar_refresh_secs = user.menubar_refresh_secs;
+    }
+    if user.gmail_timeout_secs != 0 {
+        base.gmail_timeout_secs = user.gmail_timeout_secs;
+    }
+    if user.gmail_max_body_bytes != 0 {
+        base.gmail_max_body_bytes = user.gmail_max_body_bytes;
+    }
+    if user.retry_initial_backoff_secs != 0 {
+        base.retry_initial_backoff_secs = user.retry_initial_backoff_secs;
+    }
+    if user.default_max_age_seconds != 0 {
+        base.default_max_age_seconds = user.default_max_age_seconds;
+    }
     if !user.default_db_path.is_empty() {
         base.default_db_path = user.default_db_path;
     }
@@ -163,6 +210,9 @@ fn merge(base: &mut Config, user: Config) {
     }
     if !user.default_registry_path.is_empty() {
         base.default_registry_path = user.default_registry_path;
+    }
+    if !user.default_gmail_token_path.is_empty() {
+        base.default_gmail_token_path = user.default_gmail_token_path;
     }
 }
 
@@ -205,8 +255,14 @@ mod tests {
         assert_eq!(cfg.server_max_age_seconds, 86_400);
         assert_eq!(cfg.server_max_wait_seconds, 300);
         assert_eq!(cfg.status_stale_seconds, 30);
+        assert_eq!(cfg.menubar_refresh_secs, 3);
+        assert_eq!(cfg.gmail_timeout_secs, 10);
+        assert_eq!(cfg.gmail_max_body_bytes, 10 * 1024 * 1024);
+        assert_eq!(cfg.retry_initial_backoff_secs, 1);
+        assert_eq!(cfg.default_max_age_seconds, 180);
         assert!(cfg.default_db_path.contains("chat.db"));
         assert!(cfg.default_mail_path.contains("Mail"));
         assert!(cfg.default_registry_path.contains("domains.toml"));
+        assert!(cfg.default_gmail_token_path.contains("gmail.token"));
     }
 }

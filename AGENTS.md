@@ -83,6 +83,14 @@ test concurrently with theirs. (`cargo test` keeps its default test threads.)
 - Discriminate on typed fields (`RetrievalOutcome.error`), never on display strings
   (`RetrievalOutcome.message`).
 
+### Configuration over hardcoding
+
+- Tunable values — rates, timeouts, caps, limits, defaults, paths — live in
+  `config.toml` with committed defaults and are read through `Config`. No
+  magic numbers or `const` tunables in source.
+- Constants that define protocol or file format (code-length bounds, the
+  Apple epoch, the error catalog) stay in code — they are not operator-tunable.
+
 ### Borrow checker
 
 - On a lifetime error, find the cause and make the smallest change: narrow a borrow, take ownership, or change
