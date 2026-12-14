@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 //! CLI argument parsing for the otp-host binary.
-//! Supports `otp-host get --domain <HOST> --source messages|mail|all`.
+//! Supports `otp-host get --domain <HOST> --source messages|mail|gmail|all`.
 
 use clap::{Args, Parser, Subcommand};
 use otp_core::config::Config;
@@ -9,6 +9,7 @@ use otp_core::engine::{self, SourceReader};
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
 use otp_core::types::{OtpRequest, RetrievalOutcome};
+use otp_readers::gmail::GmailReader;
 use otp_readers::mail::MailReader;
 use otp_readers::messages::MessagesReader;
 use std::io;
@@ -59,7 +60,7 @@ pub struct GetArgs {
     #[arg(long, value_name = "HOST")]
     pub domain: String,
 
-    /// OTP source to query: "messages", "mail", or "all" (both concurrently).
+    /// OTP source to query: "messages", "mail", "gmail", or "all" (concurrently).
     #[arg(long, value_name = "SOURCE", default_value = "all")]
     pub source: String,
 
@@ -74,6 +75,10 @@ pub struct GetArgs {
     /// Path to the Mail store root (defaults to the config value or ~/Library/Mail).
     #[arg(long, value_name = "PATH")]
     pub mail_path: Option<String>,
+
+    /// Path to the Gmail OAuth token file (defaults to ~/.config/otp-agent/gmail.token).
+    #[arg(long, value_name = "PATH")]
+    pub gmail_token: Option<String>,
 
     /// Path to the domain registry TOML file (defaults to the config value or ~/.config/otp-agent/domains.toml).
     #[arg(long, value_name = "PATH")]
@@ -107,6 +112,12 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         Err(e) => return failure(e),
     };
 
+    let token_path = expand_path(
+        args.gmail_token
+            .as_deref()
+            .unwrap_or(otp_readers::gmail::DEFAULT_TOKEN_PATH),
+    );
+
     let readers: Vec<Box<dyn SourceReader>> = match args.source.as_str() {
         "messages" => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
@@ -116,12 +127,16 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
             vec![Box::new(MailReader::new(mail))]
         }
+        "gmail" => {
+            vec![Box::new(GmailReader::new(token_path, cfg.clone()))]
+        }
         "all" => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
             vec![
                 Box::new(MessagesReader::new(db, cfg.clone())) as Box<dyn SourceReader>,
                 Box::new(MailReader::new(mail)) as Box<dyn SourceReader>,
+                Box::new(GmailReader::new(token_path, cfg.clone())) as Box<dyn SourceReader>,
             ]
         }
         _ => return failure(OtpError::InvalidRequest),

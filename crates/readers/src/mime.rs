@@ -214,7 +214,9 @@ fn bytes_to_string(bytes: &[u8], charset: Option<&str>) -> String {
     }
 }
 
-fn decode_base64(input: &[u8]) -> Vec<u8> {
+/// Standard base64 decoder (no URL-safe mapping).
+/// Public so the Gmail reader can feed it url-decoded input.
+pub fn decode_base64(input: &[u8]) -> Vec<u8> {
     let filtered: Vec<u8> = input
         .iter()
         .copied()

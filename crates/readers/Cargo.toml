@@ -12,3 +12,5 @@ workspace = true
 chrono = "0.4"
 otp-core = { path = "../core" }
 rusqlite = { version = "0.31", features = ["bundled"] }
+serde_json.workspace = true
+ureq = { version = "3" }

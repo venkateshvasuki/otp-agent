@@ -28,6 +28,7 @@ fn get_args(domain: &str) -> GetArgs {
         max_age_seconds: 365 * 86400,
         db_path: Some(messages_db_path()),
         mail_path: None,
+        gmail_token: None,
         registry: Some(registry_path()),
         debug: false,
     }
@@ -86,12 +87,24 @@ fn get_unknown_domain_returns_error_json() {
 #[test]
 fn get_unsupported_source_returns_invalid_request() {
     let mut args = get_args("accounts.example.com");
-    args.source = "gmail".to_string();
+    args.source = "unknown".to_string();
     let cfg = Config::default();
     let outcome = execute_get(&args, &cfg);
 
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "invalid_request");
+}
+
+#[test]
+fn get_gmail_source_without_token_returns_access_denied() {
+    let mut args = get_args("accounts.example.com");
+    args.source = "gmail".to_string();
+    args.gmail_token = Some("/nonexistent/gmail-token".to_string());
+    let cfg = Config::default();
+    let outcome = execute_get(&args, &cfg);
+
+    assert!(!outcome.ok);
+    assert_eq!(outcome.message, "access_denied");
 }
 
 #[test]
