@@ -78,6 +78,10 @@ native_timeout_ms = 30_000
 # Server-side cap on the OTP age the host forwards (design §5): 24 hours.
 server_max_age_seconds = 86_400
 
+# Staleness threshold for the menu-bar status app: host not seen this many
+# seconds -> stopped/not seen (docs/decisions/menu-bar.md).
+status_stale_seconds = 30
+
 # Server-side cap on the wait window for retry/backoff (design §5): 5 minutes.
 server_max_wait_seconds = 300
 

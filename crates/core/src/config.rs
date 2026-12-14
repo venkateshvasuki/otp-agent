@@ -37,6 +37,8 @@ pub struct Config {
     pub server_max_age_seconds: u64,
     #[serde(default = "default_server_max_wait_seconds")]
     pub server_max_wait_seconds: u64,
+    #[serde(default = "default_status_stale_seconds")]
+    pub status_stale_seconds: u64,
     #[serde(default)]
     pub default_db_path: String,
     #[serde(default)]
@@ -51,6 +53,10 @@ fn default_native_timeout_ms() -> u64 {
 
 fn default_server_max_age_seconds() -> u64 {
     86_400
+}
+
+fn default_status_stale_seconds() -> u64 {
+    30
 }
 
 fn default_server_max_wait_seconds() -> u64 {
@@ -146,6 +152,9 @@ fn merge(base: &mut Config, user: Config) {
     if user.server_max_wait_seconds != 0 {
         base.server_max_wait_seconds = user.server_max_wait_seconds;
     }
+    if user.status_stale_seconds != 0 {
+        base.status_stale_seconds = user.status_stale_seconds;
+    }
     if !user.default_db_path.is_empty() {
         base.default_db_path = user.default_db_path;
     }
@@ -195,6 +204,7 @@ mod tests {
         assert_eq!(cfg.native_timeout_ms, 30_000);
         assert_eq!(cfg.server_max_age_seconds, 86_400);
         assert_eq!(cfg.server_max_wait_seconds, 300);
+        assert_eq!(cfg.status_stale_seconds, 30);
         assert!(cfg.default_db_path.contains("chat.db"));
         assert!(cfg.default_mail_path.contains("Mail"));
         assert!(cfg.default_registry_path.contains("domains.toml"));

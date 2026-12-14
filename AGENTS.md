@@ -33,6 +33,7 @@ test concurrently with theirs. (`cargo test` keeps its default test threads.)
   | `crates/core` | `otp-core` | library |
   | `crates/readers` | `otp-readers` | library |
   | `crates/host` | `otp-host` | binary |
+  | `apps/menubar` | `otp-menubar` | binary |
 
   So a path is `crates/core/src/...` and a command is `cargo test -p otp-core`.
 - Library code lives in each crate's `src/`. `otp-host` builds the binary (`crates/host/src/main.rs`);
