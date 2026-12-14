@@ -23,17 +23,21 @@ use crate::normalize;
 /// Default path for the Gmail OAuth bearer token file.
 pub const DEFAULT_TOKEN_PATH: &str = "~/.config/otp-agent/gmail.token";
 
-/// Gmail API read-only scope — token provisioning is a human step.
-pub const GMAIL_READONLY_SCOPE: &str = "https://www.googleapis.com/auth/gmail.readonly";
-
 const GMAIL_API_BASE: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 
-/// Lazily-initialised `ureq` agent with a 10-second timeout.
+/// Per-request timeout for the Gmail API in seconds.
+const GMAIL_TIMEOUT_SECS: u64 = 10;
+
+/// Response body cap: `format=raw` includes inline base64 attachments, so an
+/// oversized mail must not balloon inside the decoder.
+const GMAIL_MAX_BODY_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Lazily-initialised `ureq` agent.
 fn gmail_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(10)))
+            .timeout_global(Some(std::time::Duration::from_secs(GMAIL_TIMEOUT_SECS)))
             .build()
             .into()
     })
@@ -56,16 +60,33 @@ impl GmailTransport for RealTransport {
         let resp = gmail_agent()
             .get(url)
             .header("Authorization", &format!("Bearer {bearer_token}"))
-            .call()
-            .map_err(|_| OtpError::AccessDenied)?;
+            .call();
 
-        match resp.status().as_u16() {
-            401 | 403 => Err(OtpError::AccessDenied),
-            _ => resp
-                .into_body()
-                .read_to_string()
-                .map_err(|_| OtpError::AccessDenied),
+        match resp {
+            Ok(r) => {
+                // An oversized body (attachment-heavy mail) fails the read
+                // and skips the message instead of ballooning memory.
+                let mut body = r.into_body();
+                body.with_config()
+                    .limit(GMAIL_MAX_BODY_BYTES)
+                    .read_to_string()
+                    .map_err(|_| OtpError::AccessDenied)
+            }
+            Err(e) => Err(map_transport_error(&e)),
         }
+    }
+}
+
+/// Maps a transport failure to the error catalog. Pure, so the production
+/// transport's policy is unit-testable without a network.
+///
+/// 401/403 are the known auth failures; the catalog has no service-status
+/// variant, so every other failure degrades to AccessDenied as well.
+fn map_transport_error(err: &ureq::Error) -> OtpError {
+    match err {
+        ureq::Error::Timeout(_) => OtpError::Timeout,
+        ureq::Error::StatusCode(401) | ureq::Error::StatusCode(403) => OtpError::AccessDenied,
+        _ => OtpError::AccessDenied,
     }
 }
 
@@ -135,8 +156,7 @@ fn query_gmail(
 ) -> Result<Vec<RawMessage>, OtpError> {
     let token = read_token(token_path)?;
 
-    let now = chrono::Utc::now().timestamp();
-    let cutoff = now - max_age_seconds as i64;
+    let cutoff = chrono::Utc::now().timestamp() - max_age_seconds as i64;
 
     let list_url = format!(
         "{GMAIL_API_BASE}/messages?q=after:{cutoff}&maxResults={}",
@@ -145,6 +165,7 @@ fn query_gmail(
     let list_json = transport.get(&list_url, &token)?;
     let ids = parse_message_ids(&list_json)?;
 
+    let id_count = ids.len();
     let mut messages: Vec<RawMessage> = Vec::new();
     let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -152,34 +173,32 @@ fn query_gmail(
         if !seen_ids.insert(id.clone()) {
             continue;
         }
-        let get_url = format!("{GMAIL_API_BASE}/messages/{id}?format=raw");
-        let get_json = match transport.get(&get_url, &token) {
-            Ok(j) => j,
-            Err(_) => continue,
-        };
-        let raw_rfc2822 = match parse_raw_field(&get_json) {
-            Some(r) => r,
-            None => continue,
-        };
-        let sender = match extract_from_header(&raw_rfc2822) {
-            Some(s) => normalize::sender_id(&s),
-            None => continue,
-        };
-        let body = match mime::decode_body(&raw_rfc2822) {
-            Some(b) => b,
-            None => continue,
-        };
-        let received_at = parse_date_header(&raw_rfc2822, now);
+        if let Some(msg) = fetch_one(transport, &token, &id) {
+            messages.push(msg);
+        }
+    }
 
-        messages.push(RawMessage {
-            source: Source::Gmail,
-            sender,
-            received_at,
-            body,
-        });
+    if id_count > 0 && messages.is_empty() {
+        return Err(OtpError::AccessDenied);
     }
 
     Ok(messages)
+}
+
+fn fetch_one(transport: &dyn GmailTransport, token: &str, id: &str) -> Option<RawMessage> {
+    let get_url = format!("{GMAIL_API_BASE}/messages/{id}?format=raw");
+    let get_json = transport.get(&get_url, token).ok()?;
+    let raw_rfc2822 = parse_raw_field(&get_json)?;
+    let sender = normalize::sender_id(&extract_from_header(&raw_rfc2822)?);
+    let body = mime::decode_body(&raw_rfc2822)?;
+    let received_at = parse_date_header(&raw_rfc2822, 0);
+
+    Some(RawMessage {
+        source: Source::Gmail,
+        sender,
+        received_at,
+        body,
+    })
 }
 
 // ── JSON helpers ───────────────────────────────────────────────────
@@ -204,35 +223,8 @@ fn parse_raw_field(json: &str) -> Option<Vec<u8>> {
 // ── Base64url decoder ──────────────────────────────────────────────
 
 fn decode_base64url(input: &str) -> Vec<u8> {
-    let mut filtered = input.replace('-', "+").replace('_', "/");
-    let rem = filtered.len() % 4;
-    if rem != 0 {
-        for _ in rem..4 {
-            filtered.push('=');
-        }
-    }
-    let mut out = Vec::with_capacity(filtered.len() * 3 / 4);
-    let mut buf: u32 = 0;
-    let mut bits: u32 = 0;
-    for b in filtered.bytes() {
-        let val = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => break,
-            _ => continue,
-        };
-        buf = (buf << 6) | val as u32;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buf >> bits) as u8);
-            buf &= (1 << bits) - 1;
-        }
-    }
-    out
+    let remapped = input.replace('-', "+").replace('_', "/");
+    mime::decode_base64(remapped.as_bytes())
 }
 
 // ── RFC 2822 helpers ───────────────────────────────────────────────
@@ -265,7 +257,7 @@ fn extract_from_header(raw: &[u8]) -> Option<String> {
     Some(mail_identity::extract_sender_address(&from_val))
 }
 
-/// Extracts the Unix timestamp from the `Date:` header, falling back to `now`.
+/// Extracts the Unix timestamp from the `Date:` header, falling back to 0 (fail-closed).
 fn parse_date_header(raw: &[u8], fallback: i64) -> i64 {
     let text = String::from_utf8_lossy(raw);
     for line in text.lines() {
@@ -293,4 +285,30 @@ fn parse_rfc2822_date(raw: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc2822(cleaned)
         .ok()
         .map(|dt| dt.timestamp())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transport_errors_map_to_catalog() {
+        assert_eq!(
+            map_transport_error(&ureq::Error::StatusCode(401)).message(),
+            "access_denied"
+        );
+        assert_eq!(
+            map_transport_error(&ureq::Error::StatusCode(403)).message(),
+            "access_denied"
+        );
+        // No service-status variant exists; rate limits and 5xx degrade too.
+        assert_eq!(
+            map_transport_error(&ureq::Error::StatusCode(429)).message(),
+            "access_denied"
+        );
+        assert_eq!(
+            map_transport_error(&ureq::Error::StatusCode(500)).message(),
+            "access_denied"
+        );
+    }
 }

@@ -14,17 +14,24 @@ fn test_cfg() -> Config {
 // ── Mock transport ────────────────────────────────────────────────
 
 struct MockTransport {
-    pages: std::collections::HashMap<String, String>,
+    pages: std::collections::HashMap<String, Result<String, OtpError>>,
 }
 
 impl gmail::GmailTransport for MockTransport {
     fn get(&self, url: &str, _bearer_token: &str) -> Result<String, OtpError> {
-        self.pages.get(url).cloned().ok_or(OtpError::AccessDenied)
+        self.pages
+            .get(url)
+            .cloned()
+            .unwrap_or(Err(OtpError::AccessDenied))
     }
 }
 
 fn build_token_dir() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("gmail_test_{}", uuid()));
+    let dir = std::env::temp_dir().join(format!(
+        "gmail_test_{}_{}",
+        std::process::id(),
+        next_test_id()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -36,7 +43,7 @@ fn build_token_file(contents: &str) -> (String, std::path::PathBuf) {
     (path.to_string_lossy().to_string(), dir)
 }
 
-fn uuid() -> u64 {
+fn next_test_id() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(1_000_000);
     COUNTER.fetch_add(1, Ordering::Relaxed)
@@ -90,6 +97,28 @@ fn build_get_response(id: &str, raw: &str) -> String {
     format!(r#"{{"id":"{id}","threadId":"t1","raw":"{raw}"}}"#)
 }
 
+fn cutoff() -> i64 {
+    now_epoch() - 180
+}
+
+fn list_url() -> String {
+    format!(
+        "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=after:{}&maxResults=50",
+        cutoff()
+    )
+}
+
+fn msg_url(id: &str) -> String {
+    format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}?format=raw")
+}
+
+fn default_window() -> otp_core::types::TimeWindow {
+    otp_core::types::TimeWindow {
+        max_age_seconds: 180,
+        wait_seconds: 0,
+    }
+}
+
 // ── Unique match ───────────────────────────────────────────────────
 
 #[test]
@@ -102,25 +131,12 @@ fn gmail_unique_match_returns_one_message() {
         "Your verification code is 123456",
     );
     let mut pages = std::collections::HashMap::new();
-    let cutoff = now_epoch() - 180;
-    pages.insert(
-        format!(
-            "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=after:{cutoff}&maxResults=50"
-        ),
-        r#"{"messages":[{"id":"m1"}]}"#.to_string(),
-    );
-    pages.insert(
-        "https://gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=raw".to_string(),
-        build_get_response("m1", &raw),
-    );
+    pages.insert(list_url(), Ok(r#"{"messages":[{"id":"m1"}]}"#.to_string()));
+    pages.insert(msg_url("m1"), Ok(build_get_response("m1", &raw)));
 
     let transport = MockTransport { pages };
     let reader = GmailReader::with_transport(token_path, test_cfg(), Box::new(transport));
-    let window = otp_core::types::TimeWindow {
-        max_age_seconds: 180,
-        wait_seconds: 0,
-    };
-    let msgs = reader.read(&window).unwrap();
+    let msgs = reader.read(&default_window()).unwrap();
 
     assert_eq!(msgs.len(), 1);
     assert_eq!(msgs[0].source, Source::Gmail);
@@ -137,64 +153,37 @@ fn gmail_multiple_messages_with_different_codes_returns_all() {
     let raw1 = build_raw_email("noreply@example.com", -20, "OTP: 111111");
     let raw2 = build_raw_email("noreply@example.com", -10, "OTP: 222222");
     let mut pages = std::collections::HashMap::new();
-    let cutoff = now_epoch() - 180;
     pages.insert(
-        format!(
-            "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=after:{cutoff}&maxResults=50"
-        ),
-        r#"{"messages":[{"id":"m1"},{"id":"m2"}]}"#.to_string(),
+        list_url(),
+        Ok(r#"{"messages":[{"id":"m1"},{"id":"m2"}]}"#.to_string()),
     );
-    pages.insert(
-        "https://gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=raw".to_string(),
-        build_get_response("m1", &raw1),
-    );
-    pages.insert(
-        "https://gmail.googleapis.com/gmail/v1/users/me/messages/m2?format=raw".to_string(),
-        build_get_response("m2", &raw2),
-    );
+    pages.insert(msg_url("m1"), Ok(build_get_response("m1", &raw1)));
+    pages.insert(msg_url("m2"), Ok(build_get_response("m2", &raw2)));
 
     let transport = MockTransport { pages };
     let reader = GmailReader::with_transport(token_path, test_cfg(), Box::new(transport));
-    let window = otp_core::types::TimeWindow {
-        max_age_seconds: 180,
-        wait_seconds: 0,
-    };
-    let msgs = reader.read(&window).unwrap();
+    let msgs = reader.read(&default_window()).unwrap();
 
     assert_eq!(msgs.len(), 2);
     assert_eq!(msgs[0].source, Source::Gmail);
     assert_eq!(msgs[1].source, Source::Gmail);
 }
 
-// ── Domain mismatch ─────────────────────────────────────────────────
+// ── Sender pass-through (domain matching happens in engine) ─────────
 
 #[test]
-fn gmail_only_matching_domain_messages_returned() {
+fn gmail_passes_senders_through_for_engine_filtering() {
     let (token_path, _tdir) = build_token_file("fake-token");
 
     let raw = build_raw_email("no-reply@other.com", -30, "Verification code: 999999");
     let mut pages = std::collections::HashMap::new();
-    let cutoff = now_epoch() - 180;
-    pages.insert(
-        format!(
-            "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=after:{cutoff}&maxResults=50"
-        ),
-        r#"{"messages":[{"id":"m1"}]}"#.to_string(),
-    );
-    pages.insert(
-        "https://gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=raw".to_string(),
-        build_get_response("m1", &raw),
-    );
+    pages.insert(list_url(), Ok(r#"{"messages":[{"id":"m1"}]}"#.to_string()));
+    pages.insert(msg_url("m1"), Ok(build_get_response("m1", &raw)));
 
     let transport = MockTransport { pages };
     let reader = GmailReader::with_transport(token_path, test_cfg(), Box::new(transport));
-    let window = otp_core::types::TimeWindow {
-        max_age_seconds: 180,
-        wait_seconds: 0,
-    };
-    let msgs = reader.read(&window).unwrap();
+    let msgs = reader.read(&default_window()).unwrap();
 
-    // The message is returned as a raw message; domain matching happens in the engine.
     assert_eq!(msgs.len(), 1);
     assert_eq!(msgs[0].sender, "no-reply@other.com");
 }
@@ -204,11 +193,7 @@ fn gmail_only_matching_domain_messages_returned() {
 #[test]
 fn gmail_missing_token_file_returns_access_denied() {
     let reader = GmailReader::new("/nonexistent/token/path".to_string(), test_cfg());
-    let window = otp_core::types::TimeWindow {
-        max_age_seconds: 180,
-        wait_seconds: 0,
-    };
-    let err = reader.read(&window).unwrap_err();
+    let err = reader.read(&default_window()).unwrap_err();
     assert_eq!(err, OtpError::AccessDenied);
 }
 
@@ -216,11 +201,7 @@ fn gmail_missing_token_file_returns_access_denied() {
 fn gmail_empty_token_file_returns_access_denied() {
     let (token_path, _tdir) = build_token_file("");
     let reader = GmailReader::new(token_path, test_cfg());
-    let window = otp_core::types::TimeWindow {
-        max_age_seconds: 180,
-        wait_seconds: 0,
-    };
-    let err = reader.read(&window).unwrap_err();
+    let err = reader.read(&default_window()).unwrap_err();
     assert_eq!(err, OtpError::AccessDenied);
 }
 
@@ -228,21 +209,16 @@ fn gmail_empty_token_file_returns_access_denied() {
 fn gmail_whitespace_only_token_file_returns_access_denied() {
     let (token_path, _tdir) = build_token_file("   \n  ");
     let reader = GmailReader::new(token_path, test_cfg());
-    let window = otp_core::types::TimeWindow {
-        max_age_seconds: 180,
-        wait_seconds: 0,
-    };
-    let err = reader.read(&window).unwrap_err();
+    let err = reader.read(&default_window()).unwrap_err();
     assert_eq!(err, OtpError::AccessDenied);
 }
 
-// ── API returns 401 → access_denied ────────────────────────────────
+// ── Transport error propagation ────────────────────────────────────
 
 #[test]
-fn gmail_api_returns_401_maps_to_access_denied() {
-    let (token_path, _tdir) = build_token_file("expired-token");
+fn gmail_transport_error_propagates_access_denied() {
+    let (token_path, _tdir) = build_token_file("any-token");
 
-    // When the transport returns AccessDenied (simulating 401/403), the reader surfaces it.
     struct FailTransport;
     impl gmail::GmailTransport for FailTransport {
         fn get(&self, _url: &str, _bearer_token: &str) -> Result<String, OtpError> {
@@ -251,11 +227,7 @@ fn gmail_api_returns_401_maps_to_access_denied() {
     }
 
     let reader = GmailReader::with_transport(token_path, test_cfg(), Box::new(FailTransport));
-    let window = otp_core::types::TimeWindow {
-        max_age_seconds: 180,
-        wait_seconds: 0,
-    };
-    let err = reader.read(&window).unwrap_err();
+    let err = reader.read(&default_window()).unwrap_err();
     assert_eq!(err, OtpError::AccessDenied);
 }
 
@@ -266,21 +238,11 @@ fn gmail_empty_message_list_returns_empty_vec() {
     let (token_path, _tdir) = build_token_file("fake-token");
 
     let mut pages = std::collections::HashMap::new();
-    let cutoff = now_epoch() - 180;
-    pages.insert(
-        format!(
-            "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=after:{cutoff}&maxResults=50"
-        ),
-        r#"{"messages":[]}"#.to_string(),
-    );
+    pages.insert(list_url(), Ok(r#"{"messages":[]}"#.to_string()));
 
     let transport = MockTransport { pages };
     let reader = GmailReader::with_transport(token_path, test_cfg(), Box::new(transport));
-    let window = otp_core::types::TimeWindow {
-        max_age_seconds: 180,
-        wait_seconds: 0,
-    };
-    let msgs = reader.read(&window).unwrap();
+    let msgs = reader.read(&default_window()).unwrap();
     assert!(msgs.is_empty());
 }
 
@@ -290,28 +252,121 @@ fn gmail_empty_message_list_returns_empty_vec() {
 fn gmail_deduplicates_by_message_id() {
     let (token_path, _tdir) = build_token_file("fake-token");
 
-    // Two messages with the same id in the list.
     let mut pages = std::collections::HashMap::new();
-    let cutoff = now_epoch() - 180;
     pages.insert(
-        format!(
-            "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=after:{cutoff}&maxResults=50"
-        ),
-        r#"{"messages":[{"id":"m1"},{"id":"m1"}]}"#.to_string(),
+        list_url(),
+        Ok(r#"{"messages":[{"id":"m1"},{"id":"m1"}]}"#.to_string()),
     );
     let raw = build_raw_email("noreply@example.com", -30, "OTP: 654321");
+    pages.insert(msg_url("m1"), Ok(build_get_response("m1", &raw)));
+
+    let transport = MockTransport { pages };
+    let reader = GmailReader::with_transport(token_path, test_cfg(), Box::new(transport));
+    let msgs = reader.read(&default_window()).unwrap();
+    assert_eq!(msgs.len(), 1);
+}
+
+// ── Malformed list JSON → access_denied ─────────────────────────────
+
+#[test]
+fn gmail_malformed_list_json_returns_access_denied() {
+    let (token_path, _tdir) = build_token_file("fake-token");
+
+    let mut pages = std::collections::HashMap::new();
+    pages.insert(list_url(), Ok("not json".to_string()));
+
+    let transport = MockTransport { pages };
+    let reader = GmailReader::with_transport(token_path, test_cfg(), Box::new(transport));
+    let err = reader.read(&default_window()).unwrap_err();
+    assert_eq!(err, OtpError::AccessDenied);
+}
+
+// ── Message missing raw field is skipped ────────────────────────────
+
+#[test]
+fn gmail_message_missing_raw_field_is_skipped() {
+    let (token_path, _tdir) = build_token_file("fake-token");
+
+    let mut pages = std::collections::HashMap::new();
     pages.insert(
-        "https://gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=raw".to_string(),
-        build_get_response("m1", &raw),
+        list_url(),
+        Ok(r#"{"messages":[{"id":"m1"},{"id":"m2"}]}"#.to_string()),
+    );
+    let raw = build_raw_email("a@example.com", -30, "OTP: 111222");
+    pages.insert(msg_url("m1"), Ok(build_get_response("m1", &raw)));
+    // m2 has no `raw` field.
+    pages.insert(
+        msg_url("m2"),
+        Ok(r#"{"id":"m2","threadId":"t1"}"#.to_string()),
     );
 
     let transport = MockTransport { pages };
     let reader = GmailReader::with_transport(token_path, test_cfg(), Box::new(transport));
-    let window = otp_core::types::TimeWindow {
-        max_age_seconds: 180,
-        wait_seconds: 0,
-    };
-    let msgs = reader.read(&window).unwrap();
-    // Deduplication in Gmail reader is by Gmail message ID, so duplicates are collapsed.
+    let msgs = reader.read(&default_window()).unwrap();
+    assert_eq!(msgs.len(), 1, "message without raw field must be skipped");
+}
+
+// ── Folded From: header ─────────────────────────────────────────────
+
+#[test]
+fn gmail_folded_from_header() {
+    let (token_path, _tdir) = build_token_file("fake-token");
+
+    let date = rfc2822_date(-30);
+    let rfc = format!(
+        "From: Very Long\r\n\tSender <sender@example.com>\r\nDate: {date}\r\nSubject: OTP\r\nMessage-ID: <fold@x.com>\r\nContent-Type: text/plain\r\n\r\nOTP: 999000\r\n"
+    );
+    let raw = base64url_encode(rfc.as_bytes());
+    let mut pages = std::collections::HashMap::new();
+    pages.insert(list_url(), Ok(r#"{"messages":[{"id":"m1"}]}"#.to_string()));
+    pages.insert(msg_url("m1"), Ok(build_get_response("m1", &raw)));
+
+    let transport = MockTransport { pages };
+    let reader = GmailReader::with_transport(token_path, test_cfg(), Box::new(transport));
+    let msgs = reader.read(&default_window()).unwrap();
     assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0].sender, "sender@example.com");
+    assert!(msgs[0].body.contains("999000"));
+}
+
+// ── Unparseable Date: fallback to 0 (fail-closed) ──────────────────
+
+#[test]
+fn gmail_unparseable_date_falls_back_to_zero() {
+    let (token_path, _tdir) = build_token_file("fake-token");
+
+    let rfc = "From: a@example.com\r\nDate: Not a real date\r\nSubject: OTP\r\nMessage-ID: <baddate@x.com>\r\nContent-Type: text/plain\r\n\r\nOTP: 777444\r\n";
+    let raw = base64url_encode(rfc.as_bytes());
+    let mut pages = std::collections::HashMap::new();
+    pages.insert(list_url(), Ok(r#"{"messages":[{"id":"m1"}]}"#.to_string()));
+    pages.insert(msg_url("m1"), Ok(build_get_response("m1", &raw)));
+
+    let transport = MockTransport { pages };
+    let reader = GmailReader::with_transport(token_path, test_cfg(), Box::new(transport));
+    let msgs = reader.read(&default_window()).unwrap();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(
+        msgs[0].received_at, 0,
+        "unparseable date must fall back to 0"
+    );
+}
+
+// ── All per-message GETs fail → access_denied ──────────────────────
+
+#[test]
+fn gmail_all_per_message_gets_fail_returns_access_denied() {
+    let (token_path, _tdir) = build_token_file("fake-token");
+
+    let mut pages = std::collections::HashMap::new();
+    pages.insert(
+        list_url(),
+        Ok(r#"{"messages":[{"id":"m1"},{"id":"m2"}]}"#.to_string()),
+    );
+    pages.insert(msg_url("m1"), Err(OtpError::AccessDenied));
+    pages.insert(msg_url("m2"), Err(OtpError::AccessDenied));
+
+    let transport = MockTransport { pages };
+    let reader = GmailReader::with_transport(token_path, test_cfg(), Box::new(transport));
+    let err = reader.read(&default_window()).unwrap_err();
+    assert_eq!(err, OtpError::AccessDenied);
 }
