@@ -50,8 +50,9 @@ The tray app probes source access on each refresh tick and writes its probe resu
 (future). The app derives agent running/stopped and Chrome connection state from
 `host_last_seen_at` freshness.
 
-Gmail status is derived from config and OAuth token presence, not a network probe, and
-defaults to "not configured".
+Gmail status always shows "not configured" until the Gmail reader (VAS-73) lands; the
+`ok`/`unavailable` states are reserved for config and token presence, never a network
+probe.
 
 ## Layout
 
