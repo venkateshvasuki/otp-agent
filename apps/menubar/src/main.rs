@@ -223,10 +223,9 @@ fn host_derived(
 
 fn access_derived(doc: &status::StatusDoc, now: i64, stale_secs: u64) -> (String, String) {
     match &doc.access {
-        Some(block) if (now.saturating_sub(block.probed_at) as u64) <= stale_secs => (
-            block.messages.as_display().to_string(),
-            block.mail.as_display().to_string(),
-        ),
+        Some(block) if (now.saturating_sub(block.probed_at) as u64) <= stale_secs => {
+            (block.messages.to_string(), block.mail.to_string())
+        }
         _ => ("unknown".to_string(), "unknown".to_string()),
     }
 }
@@ -234,10 +233,10 @@ fn access_derived(doc: &status::StatusDoc, now: i64, stale_secs: u64) -> (String
 fn gmail_label(doc: &status::StatusDoc, now: i64, stale_secs: u64) -> String {
     match &doc.access {
         Some(block) if (now.saturating_sub(block.probed_at) as u64) <= stale_secs => {
-            block.gmail.as_display().to_string()
+            block.gmail.to_string()
         }
         Some(_) => "unknown".to_string(),
-        None => status::GmailState::NotConfigured.as_display().to_string(),
+        None => status::GmailState::NotConfigured.to_string(),
     }
 }
 

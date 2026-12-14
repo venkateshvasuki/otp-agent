@@ -12,25 +12,16 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::{fs, process};
+use strum::Display;
 
 /// Per-source access state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum AccessState {
     Ok,
     Denied,
     Unavailable,
-}
-
-impl AccessState {
-    /// The word the menu shows for this state.
-    pub fn as_display(&self) -> &'static str {
-        match self {
-            AccessState::Ok => "ok",
-            AccessState::Denied => "denied",
-            AccessState::Unavailable => "unavailable",
-        }
-    }
 }
 
 /// Access-state snapshot written by the tray app on each probe.
@@ -44,23 +35,17 @@ pub struct AccessBlock {
 }
 
 /// Gmail status derived from config — no network probe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// The menu shows "not configured" for `NotConfigured`; the status file
+/// stores the serde snake_case form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum GmailState {
     Ok,
     Unavailable,
+    #[strum(serialize = "not configured")]
     NotConfigured,
-}
-
-impl GmailState {
-    /// The word the menu shows for this state.
-    pub fn as_display(&self) -> &'static str {
-        match self {
-            GmailState::Ok => "ok",
-            GmailState::Unavailable => "unavailable",
-            GmailState::NotConfigured => "not configured",
-        }
-    }
 }
 
 /// The complete status document, persisted atomically.
@@ -294,7 +279,7 @@ mod tests {
             AccessState::Denied,
             AccessState::Unavailable,
         ] {
-            let text = s.as_display();
+            let text = s.to_string();
             assert!(!text.chars().all(|c| c.is_ascii_digit()));
             assert!(text.len() < 20);
         }
