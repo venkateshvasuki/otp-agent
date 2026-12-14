@@ -32,7 +32,7 @@ fn req(max_age_seconds: u64) -> OtpRequest {
     OtpRequest {
         action: Action::GetOtp,
         domain: "example.com".into(),
-        max_age_seconds,
+        max_age_seconds: Some(max_age_seconds),
         wait_seconds: 5,
     }
 }

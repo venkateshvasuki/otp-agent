@@ -2,14 +2,11 @@
 
 //! Chrome Native Messaging protocol — length-prefixed JSON on stdio.
 //! 4-byte little-endian length prefix + UTF-8 JSON payload.
-//! Maximum frame size: 1 MiB.
+//! Maximum frame size comes from `Config::max_frame_size`.
 
 use std::io::{self, Read, Write};
 
 use otp_core::error::OtpError;
-
-/// Maximum frame size in bytes: 1 MiB.
-pub const MAX_FRAME_SIZE: u32 = 1_048_576;
 
 /// Read a length-prefixed JSON frame from a reader, enforcing `max_frame_size`.
 /// Returns `Ok(None)` on clean EOF (zero bytes read for the length prefix).
@@ -65,16 +62,4 @@ pub fn write_frame<W: Write>(
     writer.flush().map_err(|_| OtpError::InvalidRequest)?;
 
     Ok(())
-}
-
-/// Read one message from stdin, using `MAX_FRAME_SIZE`.
-pub fn read_message() -> Result<Option<String>, OtpError> {
-    let stdin = io::stdin();
-    read_frame(&mut stdin.lock(), MAX_FRAME_SIZE)
-}
-
-/// Write one message to stdout, using `MAX_FRAME_SIZE`.
-pub fn write_message(json: &str) -> Result<(), OtpError> {
-    let stdout = io::stdout();
-    write_frame(&mut stdout.lock(), json, MAX_FRAME_SIZE)
 }

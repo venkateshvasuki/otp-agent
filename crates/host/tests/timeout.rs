@@ -1,3 +1,6 @@
+mod common;
+use common::frame_cap;
+
 use std::fs;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -5,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use otp_core::config::Config;
 use otp_host::native;
-use otp_host::protocol::{read_frame, write_frame, MAX_FRAME_SIZE};
+use otp_host::protocol::{read_frame, write_frame};
 
 /// Reader that returns a single valid frame then EOF.
 struct SingleFrameReader {
@@ -122,7 +125,7 @@ fn wait_window_no_match_returns_timeout() {
     .to_string();
 
     let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, &request, MAX_FRAME_SIZE).unwrap();
+    write_frame(&mut frame_buf, &request, frame_cap()).unwrap();
 
     let mut reader = SingleFrameReader {
         data: frame_buf,
@@ -146,7 +149,7 @@ fn wait_window_no_match_returns_timeout() {
     );
 
     let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+    let frame = read_frame(&mut cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =
@@ -166,7 +169,7 @@ fn zero_wait_seconds_no_retry() {
     .to_string();
 
     let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, &request, MAX_FRAME_SIZE).unwrap();
+    write_frame(&mut frame_buf, &request, frame_cap()).unwrap();
 
     let mut reader = SingleFrameReader {
         data: frame_buf,
@@ -186,7 +189,7 @@ fn zero_wait_seconds_no_retry() {
     );
 
     let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+    let frame = read_frame(&mut cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =
@@ -207,7 +210,7 @@ fn wait_seconds_clamped_to_server_cap() {
     .to_string();
 
     let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, &request, MAX_FRAME_SIZE).unwrap();
+    write_frame(&mut frame_buf, &request, frame_cap()).unwrap();
 
     let mut reader = SingleFrameReader {
         data: frame_buf,
@@ -230,7 +233,7 @@ fn wait_seconds_clamped_to_server_cap() {
     );
 
     let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+    let frame = read_frame(&mut cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =
@@ -255,7 +258,7 @@ fn ambiguous_otp_is_final_without_retry() {
     .to_string();
 
     let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, &request, MAX_FRAME_SIZE).unwrap();
+    write_frame(&mut frame_buf, &request, frame_cap()).unwrap();
 
     let mut reader = SingleFrameReader {
         data: frame_buf,
@@ -278,7 +281,7 @@ fn ambiguous_otp_is_final_without_retry() {
     );
 
     let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+    let frame = read_frame(&mut cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =

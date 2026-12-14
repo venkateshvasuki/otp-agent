@@ -1,10 +1,13 @@
+mod common;
+use common::frame_cap;
+
 use std::fs;
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use otp_core::config::Config;
 use otp_host::native;
-use otp_host::protocol::{read_frame, write_frame, MAX_FRAME_SIZE};
+use otp_host::protocol::{read_frame, write_frame};
 
 /// A temp mail store whose `.emlx` mtime is "now".
 ///
@@ -79,7 +82,7 @@ fn frame_error_writes_error_response() {
 
     // Exactly one frame: the error response.
     let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+    let frame = read_frame(&mut cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =
@@ -107,7 +110,7 @@ impl Write for FailingWriter {
 fn write_failure_exits_cleanly() {
     // Valid frame in; echo write fails → loop exits without panic.
     let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, r#"{"ping":true}"#, MAX_FRAME_SIZE).unwrap();
+    write_frame(&mut frame_buf, r#"{"ping":true}"#, frame_cap()).unwrap();
     let mut reader = io::Cursor::new(frame_buf);
 
     let mut writer = FailingWriter;
@@ -121,7 +124,7 @@ fn write_failure_exits_cleanly() {
 fn unknown_action_returns_invalid_request() {
     let request = r#"{"action":"unknown_action","domain":"example.com","max_age_seconds":300,"wait_seconds":0}"#;
     let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, request, MAX_FRAME_SIZE).unwrap();
+    write_frame(&mut frame_buf, request, frame_cap()).unwrap();
 
     let mut reader = io::Cursor::new(frame_buf);
     let mut writer = Vec::new();
@@ -130,7 +133,7 @@ fn unknown_action_returns_invalid_request() {
     native::serve(&mut reader, &mut writer, &cfg);
 
     let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+    let frame = read_frame(&mut cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =
@@ -143,7 +146,7 @@ fn unknown_action_returns_invalid_request() {
 fn malformed_json_returns_invalid_request() {
     let request = "not valid json";
     let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, request, MAX_FRAME_SIZE).unwrap();
+    write_frame(&mut frame_buf, request, frame_cap()).unwrap();
 
     let mut reader = io::Cursor::new(frame_buf);
     let mut writer = Vec::new();
@@ -152,7 +155,7 @@ fn malformed_json_returns_invalid_request() {
     native::serve(&mut reader, &mut writer, &cfg);
 
     let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+    let frame = read_frame(&mut cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =
@@ -172,7 +175,7 @@ fn unknown_domain_returns_domain_not_configured() {
     .to_string();
 
     let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, &request, MAX_FRAME_SIZE).unwrap();
+    write_frame(&mut frame_buf, &request, frame_cap()).unwrap();
 
     let mut reader = io::Cursor::new(frame_buf);
     let mut writer = Vec::new();
@@ -181,7 +184,7 @@ fn unknown_domain_returns_domain_not_configured() {
     native::serve(&mut reader, &mut writer, &cfg);
 
     let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+    let frame = read_frame(&mut cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =
@@ -216,7 +219,7 @@ fn known_domain_returns_otp_code() {
     .to_string();
 
     let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, &request, MAX_FRAME_SIZE).unwrap();
+    write_frame(&mut frame_buf, &request, frame_cap()).unwrap();
 
     let store = FreshMailStore::new();
     let cfg = Config {
@@ -230,7 +233,7 @@ fn known_domain_returns_otp_code() {
     native::serve(&mut reader, &mut writer, &cfg);
 
     let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+    let frame = read_frame(&mut cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =
@@ -249,7 +252,7 @@ fn extension_bare_shape_parses_and_returns_code() {
     // the rest so the real client shape never dead-ends at invalid_request.
     let request = r#"{"action":"get_otp","domain":"accounts.example.com"}"#;
     let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, request, MAX_FRAME_SIZE).unwrap();
+    write_frame(&mut frame_buf, request, frame_cap()).unwrap();
 
     let store = FreshMailStore::new();
     let cfg = Config {
@@ -263,7 +266,7 @@ fn extension_bare_shape_parses_and_returns_code() {
     native::serve(&mut reader, &mut writer, &cfg);
 
     let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+    let frame = read_frame(&mut cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =
@@ -283,7 +286,7 @@ fn messages_unavailable_mail_succeeds() {
     .to_string();
 
     let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, &request, MAX_FRAME_SIZE).unwrap();
+    write_frame(&mut frame_buf, &request, frame_cap()).unwrap();
 
     let store = FreshMailStore::new();
     let cfg = Config {
@@ -298,7 +301,7 @@ fn messages_unavailable_mail_succeeds() {
     native::serve(&mut reader, &mut writer, &cfg);
 
     let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, MAX_FRAME_SIZE)
+    let frame = read_frame(&mut cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =

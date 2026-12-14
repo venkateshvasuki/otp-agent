@@ -38,8 +38,10 @@ pub fn retrieve(
         None => return RetrievalOutcome::failure(OtpError::DomainNotConfigured),
     };
 
+    let max_age = req.resolved_max_age(cfg.default_max_age_seconds);
+
     let window = TimeWindow {
-        max_age_seconds: req.max_age_seconds,
+        max_age_seconds: max_age,
         wait_seconds: req.wait_seconds,
     };
 
@@ -87,7 +89,7 @@ pub fn retrieve(
 
         for extracted in extract_codes(&msg.body, cfg) {
             let age = now.saturating_sub(msg.received_at) as u64;
-            if age <= req.max_age_seconds {
+            if age <= max_age {
                 if fresh_codes.insert(extracted.code.clone()) {
                     fresh_source.get_or_insert(msg.source);
                 }
@@ -187,7 +189,7 @@ mod tests {
         OtpRequest {
             action: Action::GetOtp,
             domain: "example.com".into(),
-            max_age_seconds: max_age,
+            max_age_seconds: Some(max_age),
             wait_seconds: 5,
         }
     }
@@ -343,6 +345,28 @@ mod tests {
         assert_eq!(outcome.error, Some(OtpError::OtpExpired));
     }
 
+    #[test]
+    fn omitted_max_age_uses_configured_default() {
+        let cfg = Config {
+            default_max_age_seconds: 10,
+            ..test_cfg()
+        };
+        let reg = test_registry(&cfg);
+        let req = OtpRequest {
+            action: Action::GetOtp,
+            domain: "example.com".into(),
+            max_age_seconds: None,
+            wait_seconds: 0,
+        };
+        // A 30 s old message is outside the configured 10 s window; a
+        // regression to any larger hardcoded default would match it.
+        let msgs = vec![msg(Source::Sms, "Example Inc", "Your OTP: 123456", 30)];
+        let reader = StaticReader { msgs };
+        let outcome = retrieve(&reg, &req, &[&reader], &cfg);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "otp_expired");
+    }
+
     // ── domain not configured ──
 
     #[test]
@@ -352,7 +376,7 @@ mod tests {
         let req = OtpRequest {
             action: Action::GetOtp,
             domain: "unknown.com".into(),
-            max_age_seconds: 300,
+            max_age_seconds: Some(300),
             wait_seconds: 5,
         };
         let msgs = vec![msg(Source::Sms, "Someone", "OTP: 123456", 5)];

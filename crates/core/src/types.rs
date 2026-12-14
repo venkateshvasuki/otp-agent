@@ -77,27 +77,27 @@ pub struct TimeWindow {
     pub wait_seconds: u64,
 }
 
-/// Default OTP age window (seconds) when a request omits one — matches the
-/// CLI's default.
-pub const DEFAULT_MAX_AGE_SECONDS: u64 = 180;
-
-fn default_max_age_seconds() -> u64 {
-    DEFAULT_MAX_AGE_SECONDS
-}
-
 /// A request from the Chrome extension to the native host.
 ///
 /// Only `action` and `domain` are required: the extension sends the bare
-/// shape, so the time fields fall back to defaults here rather than
-/// rejecting the only request shape the client produces.
+/// shape. An omitted `max_age_seconds` falls back to the configured
+/// `default_max_age_seconds` at the engine/host boundary.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OtpRequest {
     pub action: Action,
     pub domain: String,
-    #[serde(default = "default_max_age_seconds")]
-    pub max_age_seconds: u64,
+    #[serde(default)]
+    pub max_age_seconds: Option<u64>,
     #[serde(default)]
     pub wait_seconds: u64,
+}
+
+impl OtpRequest {
+    /// The effective age window: the request's value, or the configured
+    /// default when the request omits one.
+    pub fn resolved_max_age(&self, default_max_age_seconds: u64) -> u64 {
+        self.max_age_seconds.unwrap_or(default_max_age_seconds)
+    }
 }
 
 /// The outcome of an OTP retrieval — success or a structured error.
