@@ -1,0 +1,254 @@
+#![forbid(unsafe_code)]
+
+//! Status file model and atomic read/write for the menu-bar app.
+//!
+//! The status file lives at `~/.config/otp-agent/status.json`.  Writers
+//! follow a read-merge-write protocol with a unique temp file + atomic
+//! rename so readers always observe a consistent snapshot (§9 / VAS-74).
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::{fs, process};
+
+/// Per-source access state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessState {
+    Ok,
+    Denied,
+    Unavailable,
+}
+
+impl AccessState {
+    pub fn as_display(&self) -> &'static str {
+        match self {
+            AccessState::Ok => "ok",
+            AccessState::Denied => "denied",
+            AccessState::Unavailable => "unavailable",
+        }
+    }
+}
+
+/// Access-state snapshot written by the tray app on each probe.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccessBlock {
+    pub messages: AccessState,
+    pub mail: AccessState,
+    pub gmail: GmailState,
+    /// Unix epoch second of the probe.
+    pub probed_at: i64,
+}
+
+/// Gmail status derived from config — no network probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GmailState {
+    Ok,
+    Unavailable,
+    NotConfigured,
+}
+
+impl GmailState {
+    pub fn as_display(&self) -> &'static str {
+        match self {
+            GmailState::Ok => "ok",
+            GmailState::Unavailable => "unavailable",
+            GmailState::NotConfigured => "not configured",
+        }
+    }
+}
+
+/// The complete status document, persisted atomically.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StatusDoc {
+    #[serde(default)]
+    pub access: Option<AccessBlock>,
+    #[serde(default)]
+    pub host_last_seen_at: Option<i64>,
+    #[serde(default)]
+    pub last_retrieval: Option<RetrievalMeta>,
+}
+
+/// Per-retrieval metadata written by the host (future).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetrievalMeta {
+    pub domain: String,
+    pub source: String,
+    pub candidate_count: usize,
+    pub ok: bool,
+    pub at: i64,
+}
+
+/// Read the current status document.  Returns a default-constructed
+/// (all `None`) document when the file is absent or unreadable.
+pub fn read() -> StatusDoc {
+    let path = status_path();
+    match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
+        Err(_) => StatusDoc::default(),
+    }
+}
+
+/// Write the tray-owned access block into the status file via
+/// read-merge-write under a unique temp file name.
+pub fn write_access(block: &AccessBlock) {
+    let path = status_path();
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+
+    if let Err(e) = fs::create_dir_all(dir) {
+        eprintln!("menubar: cannot create config dir {}: {e}", dir.display());
+        return;
+    }
+
+    let mut doc = read();
+    doc.access = Some(block.clone());
+
+    let json = match serde_json::to_string(&doc) {
+        Ok(j) => j,
+        Err(e) => {
+            eprintln!("menubar: status serialization error: {e}");
+            return;
+        }
+    };
+
+    let tmp = temp_path(dir);
+    if let Err(e) = fs::write(&tmp, &json) {
+        eprintln!(
+            "menubar: cannot write status temp file {}: {e}",
+            tmp.display()
+        );
+        let _ = fs::remove_file(&tmp);
+        return;
+    }
+    if let Err(e) = fs::rename(&tmp, &path) {
+        eprintln!(
+            "menubar: cannot rename status temp file {} → {}: {e}",
+            tmp.display(),
+            path.display()
+        );
+        let _ = fs::remove_file(&tmp);
+    }
+}
+
+/// Probe file access for `chat.db` and return an `AccessState`.
+pub fn probe_messages(db_path: &str) -> AccessState {
+    probe_file(db_path)
+}
+
+/// Probe access to the Mail store directory.
+pub fn probe_mail(mail_root: &str) -> AccessState {
+    let path = expand_path(mail_root);
+    if !path.is_dir() {
+        return AccessState::Unavailable;
+    }
+    // Test read access by trying to list the directory.
+    match fs::read_dir(&path) {
+        Ok(_) => AccessState::Ok,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => AccessState::Denied,
+        Err(_) => AccessState::Unavailable,
+    }
+}
+
+fn probe_file(raw: &str) -> AccessState {
+    let path = expand_path(raw);
+    if !path.exists() {
+        return AccessState::Unavailable;
+    }
+    match fs::File::open(&path) {
+        Ok(_) => AccessState::Ok,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => AccessState::Denied,
+        Err(_) => AccessState::Unavailable,
+    }
+}
+
+fn expand_path(path: &str) -> PathBuf {
+    if let Some(rest) = path.strip_prefix("~/") {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home).join(rest);
+        }
+    }
+    PathBuf::from(path)
+}
+
+fn status_path() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    PathBuf::from(home).join(".config/otp-agent/status.json")
+}
+
+fn temp_path(dir: &Path) -> PathBuf {
+    let pid = process::id();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    dir.join(format!(".status.{pid}.{now}.tmp"))
+}
+
+impl Default for AccessBlock {
+    fn default() -> Self {
+        Self {
+            messages: AccessState::Unavailable,
+            mail: AccessState::Unavailable,
+            gmail: GmailState::NotConfigured,
+            probed_at: 0,
+        }
+    }
+}
+
+/// **Safety guard:** the status document has no field that can hold an
+/// OTP value.  This test asserts that property — the menu bar can never
+/// display a code because its data model cannot store one.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_doc_has_no_code_field() {
+        let doc = StatusDoc {
+            access: Some(AccessBlock {
+                messages: AccessState::Ok,
+                mail: AccessState::Ok,
+                gmail: GmailState::NotConfigured,
+                probed_at: 1,
+            }),
+            host_last_seen_at: Some(2),
+            last_retrieval: Some(RetrievalMeta {
+                domain: "example.com".into(),
+                source: "mail".into(),
+                candidate_count: 3,
+                ok: true,
+                at: 2,
+            }),
+        };
+        let json = serde_json::to_string(&doc).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let flat = json.replace(char::is_whitespace, "");
+        assert!(
+            !flat.contains("\"code\""),
+            "status JSON must not contain a code field"
+        );
+        let obj = parsed.as_object().unwrap();
+        let allowed = ["access", "host_last_seen_at", "last_retrieval"];
+        for key in obj.keys() {
+            assert!(
+                allowed.contains(&key.as_str()),
+                "unexpected status field: {key}"
+            );
+        }
+        let lr = doc.last_retrieval.as_ref().unwrap();
+        assert!(!serde_json::to_string(lr).unwrap().contains("code"));
+    }
+
+    #[test]
+    fn access_state_never_is_code() {
+        for s in &[
+            AccessState::Ok,
+            AccessState::Denied,
+            AccessState::Unavailable,
+        ] {
+            let text = s.as_display();
+            assert!(!text.chars().all(|c| c.is_ascii_digit()));
+            assert!(text.len() < 20);
+        }
+    }
+}

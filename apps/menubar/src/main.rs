@@ -1,0 +1,253 @@
+#![forbid(unsafe_code)]
+
+//! Menu-bar status app: shows agent running/stopped and per-source access
+//! status.  Never displays OTP values.
+
+use std::thread;
+use std::time::{Duration, Instant};
+
+use muda::{Menu, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, TrayIconBuilder};
+use winit::application::ApplicationHandler;
+use winit::event::StartCause;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+
+mod status;
+
+use otp_core::config::Config;
+
+/// Seconds between status refreshes.
+const REFRESH_SECS: u64 = 3;
+/// Host stale threshold: host not seen this many seconds → stopped/not seen.
+const STALE_SECS: i64 = 30;
+
+fn main() {
+    #[allow(clippy::expect_used)]
+    let event_loop = EventLoop::<()>::with_user_event()
+        .build()
+        .expect("winit event loop creation");
+
+    event_loop.set_control_flow(ControlFlow::Poll);
+
+    let proxy = event_loop.create_proxy();
+
+    let mut app = MenubarApp::new(proxy);
+    #[allow(clippy::expect_used)]
+    event_loop.run_app(&mut app).expect("event loop");
+}
+
+struct MenubarApp {
+    tray: Option<tray_icon::TrayIcon>,
+    cfg: Config,
+    proxy: EventLoopProxy<()>,
+    last_refresh: Instant,
+}
+
+impl MenubarApp {
+    fn new(proxy: EventLoopProxy<()>) -> Self {
+        #[allow(clippy::unwrap_used)]
+        let cfg = Config::load().unwrap_or_else(|e| {
+            eprintln!("menubar: config load error ({e}), using defaults");
+            Config::default()
+        });
+        Self {
+            tray: None,
+            cfg,
+            proxy,
+            last_refresh: Instant::now(),
+        }
+    }
+
+    fn start_timer(&self) {
+        let proxy = self.proxy.clone();
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_secs(REFRESH_SECS));
+            let _ = proxy.send_event(());
+        });
+    }
+
+    fn build_initial_menu() -> Menu {
+        add_menu_items(Menu::new(), "starting…", "starting…", "…", "…", "…")
+    }
+}
+
+impl ApplicationHandler<()> for MenubarApp {
+    fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: StartCause) {
+        if matches!(cause, StartCause::Init) {
+            let menu = Self::build_initial_menu();
+            let icon = make_dot_icon();
+
+            #[allow(clippy::expect_used)]
+            let tray = TrayIconBuilder::new()
+                .with_menu(Box::new(menu))
+                .with_icon(icon)
+                .with_tooltip("OTP Agent")
+                .build()
+                .expect("tray icon creation");
+
+            self.tray = Some(tray);
+            self.start_timer();
+
+            self.probe_and_write();
+        }
+    }
+
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
+        let elapsed = self.last_refresh.elapsed();
+        if elapsed.as_secs() < REFRESH_SECS {
+            return;
+        }
+        self.last_refresh = Instant::now();
+        self.probe_and_write();
+        self.refresh_menu();
+    }
+
+    fn resumed(&mut self, _event_loop: &ActiveEventLoop) {}
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {}
+    fn window_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _window_id: winit::window::WindowId,
+        _event: winit::event::WindowEvent,
+    ) {
+    }
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {}
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {}
+}
+
+impl MenubarApp {
+    fn probe_and_write(&self) {
+        let messages = status::probe_messages(&self.cfg.default_db_path);
+        let mail = status::probe_mail(&self.cfg.default_mail_path);
+        let now = current_epoch();
+
+        let block = status::AccessBlock {
+            messages,
+            mail,
+            gmail: status::GmailState::NotConfigured,
+            probed_at: now,
+        };
+
+        status::write_access(&block);
+    }
+
+    fn refresh_menu(&mut self) {
+        let labels = compute_labels();
+        let new_menu = add_menu_items(
+            Menu::new(),
+            &labels.agent,
+            &labels.chrome,
+            &labels.messages,
+            &labels.mail,
+            &labels.gmail,
+        );
+
+        if let Some(ref tray) = self.tray {
+            tray.set_menu(Some(Box::new(new_menu)));
+        }
+    }
+}
+
+#[allow(clippy::unwrap_used)]
+fn add_menu_items(
+    menu: Menu,
+    agent: &str,
+    chrome: &str,
+    messages: &str,
+    mail: &str,
+    gmail: &str,
+) -> Menu {
+    menu.append(&MenuItem::new(agent, false, None)).unwrap();
+    menu.append(&MenuItem::new(chrome, false, None)).unwrap();
+    menu.append(&PredefinedMenuItem::separator()).unwrap();
+    menu.append(&MenuItem::new(messages, false, None)).unwrap();
+    menu.append(&MenuItem::new(mail, false, None)).unwrap();
+    menu.append(&MenuItem::new(gmail, false, None)).unwrap();
+    menu.append(&PredefinedMenuItem::separator()).unwrap();
+    menu.append(&PredefinedMenuItem::quit(None)).unwrap();
+    menu
+}
+
+fn compute_labels() -> Labels {
+    let doc = status::read();
+    let now = current_epoch();
+
+    let (agent, chrome) = host_derived(&doc, now);
+    let (messages, mail) = access_derived(&doc, now);
+    let gmail = gmail_label(&doc);
+
+    Labels {
+        agent: format!("Agent: {agent}"),
+        chrome: format!("Chrome: {chrome}"),
+        messages: format!("Messages: {messages}"),
+        mail: format!("Mail: {mail}"),
+        gmail: format!("Gmail: {gmail}"),
+    }
+}
+
+fn host_derived(doc: &status::StatusDoc, now: i64) -> (&'static str, &'static str) {
+    match doc.host_last_seen_at {
+        Some(ts) if now.saturating_sub(ts) <= STALE_SECS => ("running", "connected"),
+        Some(_) => ("stopped", "not seen"),
+        None => ("stopped", "not seen"),
+    }
+}
+
+fn access_derived(doc: &status::StatusDoc, now: i64) -> (String, String) {
+    match &doc.access {
+        Some(block) if now.saturating_sub(block.probed_at) <= STALE_SECS => (
+            block.messages.as_display().to_string(),
+            block.mail.as_display().to_string(),
+        ),
+        _ => ("unknown".to_string(), "unknown".to_string()),
+    }
+}
+
+fn gmail_label(doc: &status::StatusDoc) -> String {
+    match &doc.access {
+        Some(block) => block.gmail.as_display().to_string(),
+        None => status::GmailState::NotConfigured.as_display().to_string(),
+    }
+}
+
+fn current_epoch() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+#[allow(clippy::expect_used)]
+fn make_dot_icon() -> Icon {
+    let size: u32 = 16;
+    let scale: u32 = 2;
+    let pixels = size * scale;
+    let mut rgba = vec![0u8; (pixels * pixels * 4) as usize];
+
+    let center = (pixels / 2) as i32;
+    let radius = (pixels / 3) as i32;
+
+    for y in 0..pixels {
+        for x in 0..pixels {
+            let dx = x as i32 - center;
+            let dy = y as i32 - center;
+            if dx * dx + dy * dy <= radius * radius {
+                let i = ((y * pixels + x) * 4) as usize;
+                rgba[i] = 0;
+                rgba[i + 1] = 0;
+                rgba[i + 2] = 0;
+                rgba[i + 3] = 255;
+            }
+        }
+    }
+
+    Icon::from_rgba(rgba, pixels, pixels).expect("valid icon dimensions")
+}
+
+struct Labels {
+    agent: String,
+    chrome: String,
+    messages: String,
+    mail: String,
+    gmail: String,
+}

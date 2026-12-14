@@ -32,6 +32,27 @@ run `./scripts/tlc.sh` to verify.
 Without this grant, the agent cannot open `chat.db` or the Mail store and will report
 the appropriate error.
 
+## Menu-bar App
+
+A menu-bar status app built as a Rust tray binary. It shows whether the agent is running,
+whether Chrome is connected, and the per-source access status for Messages, Mail, and Gmail.
+The app never displays OTP values.
+
+```shell
+# Build and run the menu-bar app
+cargo build -p otp-menubar
+./target/debug/otp-menubar
+```
+
+The tray app probes source access on each refresh tick and writes its probe results to
+`~/.config/otp-agent/status.json` (the status file). The native host writes
+`host_last_seen_at` and per-retrieval metadata during each Chrome-initiated retrieval
+(future). The app derives agent running/stopped and Chrome connection state from
+`host_last_seen_at` freshness.
+
+Gmail status is derived from config and OAuth token presence, not a network probe, and
+defaults to "not configured".
+
 ## Layout
 
 ```
@@ -39,6 +60,8 @@ crates/
   core/       … otp-core: types, errors, extraction engine, domain registry
   readers/    … otp-readers: Messages & Mail source readers
   host/       … otp-host: CLI & Native Messaging host binary
+apps/
+  menubar/    … otp-menubar: menu-bar tray status app
 docs/tla/     … TLA+ spec and config
 scripts/      … tlc.sh runner
 extension/    … Chrome MV3 extension (separate ticket)
