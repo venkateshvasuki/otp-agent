@@ -64,6 +64,9 @@ impl GmailState {
 }
 
 /// The complete status document, persisted atomically.
+///
+/// Serde drops unknown fields: when the host becomes a writer and adds one,
+/// the merge must preserve it or the next read-merge-write erases it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StatusDoc {
     #[serde(default)]
@@ -139,6 +142,12 @@ fn write_access_at(block: &AccessBlock, path: &Path) {
         }
     };
 
+    atomic_write(path, &json);
+}
+
+/// Write `json` to `path` atomically: unique temp file, rename into place.
+fn atomic_write(path: &Path, json: &str) {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let tmp = temp_path(dir);
     // The decision requires the status file to be owner-only (0600).
     let opened = std::fs::OpenOptions::new()
@@ -289,6 +298,26 @@ mod tests {
             assert!(!text.chars().all(|c| c.is_ascii_digit()));
             assert!(text.len() < 20);
         }
+    }
+
+    #[test]
+    fn read_at_corrupt_file_returns_default() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("menubar_corrupt_test_{}_{}", process::id(), id));
+        fs::create_dir_all(&dir).unwrap();
+        let path = status_path_for(&dir.to_string_lossy());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "not json {{{").unwrap();
+
+        let doc = read_at(&path);
+        assert!(doc.access.is_none());
+        assert!(doc.host_last_seen_at.is_none());
+        assert!(doc.last_retrieval.is_none());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -172,7 +172,7 @@ fn compute_labels(stale_secs: u64) -> Labels {
 
     let (agent, chrome) = host_derived(&doc, now, stale_secs);
     let (messages, mail) = access_derived(&doc, now, stale_secs);
-    let gmail = gmail_label(&doc);
+    let gmail = gmail_label(&doc, now, stale_secs);
 
     Labels {
         agent: format!("Agent: {agent}"),
@@ -189,16 +189,14 @@ fn host_derived(
     stale_secs: u64,
 ) -> (&'static str, &'static str) {
     match doc.host_last_seen_at {
-        Some(ts) if (now.saturating_sub(ts).max(0) as u64) <= stale_secs => {
-            ("running", "connected")
-        }
+        Some(ts) if (now.saturating_sub(ts) as u64) <= stale_secs => ("running", "connected"),
         _ => ("stopped", "not seen"),
     }
 }
 
 fn access_derived(doc: &status::StatusDoc, now: i64, stale_secs: u64) -> (String, String) {
     match &doc.access {
-        Some(block) if (now.saturating_sub(block.probed_at).max(0) as u64) <= stale_secs => (
+        Some(block) if (now.saturating_sub(block.probed_at) as u64) <= stale_secs => (
             block.messages.as_display().to_string(),
             block.mail.as_display().to_string(),
         ),
@@ -206,9 +204,12 @@ fn access_derived(doc: &status::StatusDoc, now: i64, stale_secs: u64) -> (String
     }
 }
 
-fn gmail_label(doc: &status::StatusDoc) -> String {
+fn gmail_label(doc: &status::StatusDoc, now: i64, stale_secs: u64) -> String {
     match &doc.access {
-        Some(block) => block.gmail.as_display().to_string(),
+        Some(block) if (now.saturating_sub(block.probed_at) as u64) <= stale_secs => {
+            block.gmail.as_display().to_string()
+        }
+        Some(_) => "unknown".to_string(),
         None => status::GmailState::NotConfigured.as_display().to_string(),
     }
 }
@@ -253,4 +254,66 @@ struct Labels {
     messages: String,
     mail: String,
     gmail: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(host_last_seen_at: Option<i64>, probed_at: Option<i64>) -> status::StatusDoc {
+        status::StatusDoc {
+            access: probed_at.map(|ts| status::AccessBlock {
+                messages: status::AccessState::Ok,
+                mail: status::AccessState::Denied,
+                gmail: status::GmailState::NotConfigured,
+                probed_at: ts,
+            }),
+            host_last_seen_at,
+            last_retrieval: None,
+        }
+    }
+
+    #[test]
+    fn host_state_follows_freshness() {
+        let now = 1_000;
+        // Exactly at the threshold: still fresh.
+        assert_eq!(
+            host_derived(&doc(Some(now - 30), None), now, 30),
+            ("running", "connected")
+        );
+        // One second past: stopped.
+        assert_eq!(
+            host_derived(&doc(Some(now - 31), None), now, 30),
+            ("stopped", "not seen")
+        );
+        // Never seen: stopped.
+        assert_eq!(
+            host_derived(&doc(None, None), now, 30),
+            ("stopped", "not seen")
+        );
+    }
+
+    #[test]
+    fn access_state_follows_freshness() {
+        let now = 1_000;
+        assert_eq!(
+            access_derived(&doc(None, Some(now - 30)), now, 30),
+            ("ok".to_string(), "denied".to_string())
+        );
+        assert_eq!(
+            access_derived(&doc(None, Some(now - 31)), now, 30),
+            ("unknown".to_string(), "unknown".to_string())
+        );
+    }
+
+    #[test]
+    fn gmail_label_follows_freshness() {
+        let now = 1_000;
+        assert_eq!(
+            gmail_label(&doc(None, Some(now)), now, 30),
+            "not configured"
+        );
+        assert_eq!(gmail_label(&doc(None, Some(now - 31)), now, 30), "unknown");
+        assert_eq!(gmail_label(&doc(None, None), now, 30), "not configured");
+    }
 }
