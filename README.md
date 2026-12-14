@@ -35,8 +35,8 @@ the appropriate error.
 ## Menu-bar App
 
 A menu-bar status app built as a Rust tray binary. It shows whether the agent is running,
-whether Chrome is connected, and the per-source access status for Messages, Mail, and Gmail.
-The app never displays OTP values.
+whether Chrome is connected, the per-source access status for Messages, Mail, and Gmail,
+and the configured domain-to-alias registry (read-only). The app never displays OTP values.
 
 ```shell
 # Build and run the menu-bar app
@@ -53,6 +53,12 @@ The tray app probes source access on each refresh tick and writes its probe resu
 Gmail status always shows "not configured" until the Gmail reader (VAS-73) lands; the
 `ok`/`unavailable` states are reserved for config and token presence, never a network
 probe.
+
+The configured domain aliases are listed at the bottom of the menu, read from the
+registry file (`~/.config/otp-agent/domains.toml` by default) on every refresh tick.
+The registry is re-read from disk each time, so editing the file is reflected the next
+time the menu rebuilds — no cached copy. The menu never edits the registry; editing is
+a direct file change.
 
 ## Layout
 

@@ -16,6 +16,7 @@ path = "src/main.rs"
 otp-core = { path = "../../crates/core" }
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 # default-features off: the libappindicator/gtk stack is Linux-only, and its
 # proc-macro-crate pins toml_datetime, conflicting with the workspace's toml.
 tray-icon = { version = "0.26", default-features = false }
