@@ -17,9 +17,6 @@ mod status;
 
 use otp_core::config::Config;
 
-/// Seconds between status refreshes.
-const REFRESH_SECS: u64 = 3;
-
 fn main() {
     #[allow(clippy::expect_used)]
     let event_loop = EventLoop::<()>::with_user_event()
@@ -58,8 +55,9 @@ impl MenubarApp {
 
     fn start_timer(&self) {
         let proxy = self.proxy.clone();
+        let refresh_secs = self.cfg.menubar_refresh_secs;
         thread::spawn(move || loop {
-            thread::sleep(Duration::from_secs(REFRESH_SECS));
+            thread::sleep(Duration::from_secs(refresh_secs));
             let _ = proxy.send_event(());
         });
     }
@@ -100,7 +98,7 @@ impl ApplicationHandler<()> for MenubarApp {
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
         let elapsed = self.last_refresh.elapsed();
-        if elapsed.as_secs() < REFRESH_SECS {
+        if elapsed.as_secs() < self.cfg.menubar_refresh_secs {
             return;
         }
         self.last_refresh = Instant::now();

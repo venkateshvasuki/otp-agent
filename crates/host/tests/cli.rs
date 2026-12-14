@@ -25,7 +25,7 @@ fn get_args(domain: &str) -> GetArgs {
     GetArgs {
         domain: domain.to_string(),
         source: SourceFilter::Messages,
-        max_age_seconds: 365 * 86400,
+        max_age_seconds: Some(365 * 86400),
         db_path: Some(messages_db_path()),
         mail_path: None,
         gmail_token: None,

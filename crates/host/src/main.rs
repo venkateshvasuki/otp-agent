@@ -23,7 +23,7 @@ fn main() {
         otp_host::cli::Command::Get(args) => {
             if args.debug {
                 eprintln!(
-                    "debug: domain={} source={} max_age={} db_path={} registry={}",
+                    "debug: domain={} source={} max_age={:?} db_path={} registry={}",
                     args.domain,
                     args.source,
                     args.max_age_seconds,

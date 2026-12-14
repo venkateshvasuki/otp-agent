@@ -75,9 +75,10 @@ pub struct GetArgs {
     #[arg(long, value_name = "SOURCE", value_enum, default_value_t = SourceFilter::All)]
     pub source: SourceFilter,
 
-    /// Maximum age of messages to consider, in seconds.
-    #[arg(long, value_name = "SECONDS", default_value = "180")]
-    pub max_age_seconds: u64,
+    /// Maximum age of messages to consider, in seconds. Defaults to the
+    /// configured default_max_age_seconds when omitted.
+    #[arg(long, value_name = "SECONDS")]
+    pub max_age_seconds: Option<u64>,
 
     /// Path to chat.db (defaults to the config value or ~/Library/Messages/chat.db).
     #[arg(long, value_name = "PATH")]
@@ -116,7 +117,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
     let token_path = expand_path(
         args.gmail_token
             .as_deref()
-            .unwrap_or(otp_readers::gmail::DEFAULT_TOKEN_PATH),
+            .unwrap_or(&cfg.default_gmail_token_path),
     );
 
     let readers: Vec<Box<dyn SourceReader>> = match args.source {
@@ -148,6 +149,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         max_age_seconds: args.max_age_seconds,
         wait_seconds: 0,
     };
+    // An omitted window is resolved by the engine from config.
 
     let reader_refs: Vec<&dyn SourceReader> = readers.iter().map(|r| r.as_ref()).collect();
     engine::retrieve(&registry, &req, &reader_refs, cfg)
