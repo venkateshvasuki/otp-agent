@@ -2,13 +2,25 @@
 
 //! Shared types for the OTP retrieval protocol.
 
+use crate::error::OtpError;
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
 
-/// Delivery source of an OTP message.
+/// The action a request asks the host to perform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display, EnumString)]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
+pub enum Action {
+    GetOtp,
+}
+
+/// Delivery source of an OTP message.
+///
+/// `ascii_case_insensitive` lets raw data like chat.db's `SMS` service
+/// value parse through `FromStr`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display, EnumString)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 pub enum Source {
     Imessage,
     Sms,
@@ -80,14 +92,12 @@ fn default_max_age_seconds() -> u64 {
 /// rejecting the only request shape the client produces.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OtpRequest {
-    pub action: String,
+    pub action: Action,
     pub domain: String,
     #[serde(default = "default_max_age_seconds")]
     pub max_age_seconds: u64,
     #[serde(default)]
     pub wait_seconds: u64,
-    #[serde(default)]
-    pub delivery_hint: Option<String>,
 }
 
 /// The outcome of an OTP retrieval — success or a structured error.
@@ -96,7 +106,36 @@ pub struct RetrievalOutcome {
     pub ok: bool,
     pub code: Option<String>,
     pub source: Option<Source>,
+    /// Typed error reason; `None` on success. `message` stays the human
+    /// string; callers discriminate on this field, never on `message`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<OtpError>,
     pub message: String,
+}
+
+impl RetrievalOutcome {
+    /// A failure outcome: the typed error and its catalog message, in one
+    /// place, so the ok↔error↔message invariant cannot be broken by hand.
+    pub fn failure(err: OtpError) -> Self {
+        Self {
+            ok: false,
+            code: None,
+            source: None,
+            error: Some(err),
+            message: err.message().to_string(),
+        }
+    }
+
+    /// A success outcome carrying the unique code and its source.
+    pub fn success(code: String, source: Option<Source>) -> Self {
+        Self {
+            ok: true,
+            code: Some(code),
+            source,
+            error: None,
+            message: "One matching recent code found".to_string(),
+        }
+    }
 }
 
 impl std::fmt::Debug for RetrievalOutcome {
@@ -105,6 +144,7 @@ impl std::fmt::Debug for RetrievalOutcome {
             .field("ok", &self.ok)
             .field("code", &self.code.as_ref().map(|_| "***"))
             .field("source", &self.source)
+            .field("error", &self.error)
             .field("message", &self.message)
             .finish()
     }
@@ -145,6 +185,33 @@ mod tests {
     }
 
     #[test]
+    fn source_from_str_is_case_insensitive() {
+        // chat.db's service value is raw data ("SMS"); parsing must match it.
+        let parsed: Source = "SMS".parse().unwrap();
+        assert_eq!(parsed, Source::Sms);
+        let parsed: Source = "imessage".parse().unwrap();
+        assert_eq!(parsed, Source::Imessage);
+        assert!("unknown".parse::<Source>().is_err());
+    }
+
+    #[test]
+    fn action_serde_roundtrips() {
+        let json = serde_json::to_string(&Action::GetOtp).unwrap();
+        assert_eq!(json, "\"get_otp\"");
+        let parsed: Action = serde_json::from_str("\"get_otp\"").unwrap();
+        assert_eq!(parsed, Action::GetOtp);
+        assert!(serde_json::from_str::<Action>("\"unknown_action\"").is_err());
+    }
+
+    #[test]
+    fn action_strum_roundtrips() {
+        assert_eq!(Action::GetOtp.to_string(), "get_otp");
+        let parsed: Action = "get_otp".parse().unwrap();
+        assert_eq!(parsed, Action::GetOtp);
+        assert!("unknown_action".parse::<Action>().is_err());
+    }
+
+    #[test]
     fn candidate_debug_masks_otp() {
         let c = Candidate {
             code: "123456".into(),
@@ -179,6 +246,7 @@ mod tests {
             ok: true,
             code: Some("123456".into()),
             source: Some(Source::Mail),
+            error: None,
             message: "One matching recent code found".into(),
         };
         let dbg = format!("{:?}", ok_resp);
@@ -190,6 +258,7 @@ mod tests {
             ok: false,
             code: None,
             source: None,
+            error: Some(OtpError::NoMatchingOtp),
             message: "no_matching_otp".into(),
         };
         let dbg = format!("{:?}", err_resp);
@@ -202,6 +271,7 @@ mod tests {
             ok: true,
             code: Some("123456".into()),
             source: Some(Source::Imessage),
+            error: None,
             message: "ok".into(),
         };
         let json = serde_json::to_string(&ok_resp).unwrap();
@@ -210,11 +280,16 @@ mod tests {
         assert_eq!(parsed["code"], "123456");
         assert_eq!(parsed["source"], "imessage");
         assert_eq!(parsed["message"], "ok");
+        assert!(
+            parsed.get("error").is_none(),
+            "success must not carry error"
+        );
 
         let err_resp = RetrievalOutcome {
             ok: false,
             code: None,
             source: None,
+            error: Some(OtpError::InvalidRequest),
             message: "invalid_request".into(),
         };
         let json = serde_json::to_string(&err_resp).unwrap();
@@ -223,5 +298,7 @@ mod tests {
         assert!(parsed["code"].is_null());
         assert!(parsed["source"].is_null());
         assert_eq!(parsed["message"], "invalid_request");
+        // The typed error rides the wire as its catalog string.
+        assert_eq!(parsed["error"], "invalid_request");
     }
 }

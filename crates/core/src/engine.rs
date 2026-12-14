@@ -35,14 +35,7 @@ pub fn retrieve(
 ) -> RetrievalOutcome {
     let aliases = match registry.lookup(&req.domain) {
         Some(a) => a,
-        None => {
-            return RetrievalOutcome {
-                ok: false,
-                code: None,
-                source: None,
-                message: OtpError::DomainNotConfigured.message().to_string(),
-            };
-        }
+        None => return RetrievalOutcome::failure(OtpError::DomainNotConfigured),
     };
 
     let window = TimeWindow {
@@ -71,17 +64,12 @@ pub fn retrieve(
 
         if !any_ok {
             // One reader that failed always carries its own error; the folded
-            // message only applies when several readers failed.
-            let msg = match (readers.len(), last_err) {
-                (1, Some(e)) => e.message().to_string(),
-                _ => OtpError::MessagesDbUnavailable.message().to_string(),
+            // error only applies when several readers failed.
+            let err = match (readers.len(), last_err) {
+                (1, Some(e)) => e,
+                _ => OtpError::MessagesDbUnavailable,
             };
-            return RetrievalOutcome {
-                ok: false,
-                code: None,
-                source: None,
-                message: msg,
-            };
+            return RetrievalOutcome::failure(err);
         }
     }
 
@@ -110,12 +98,7 @@ pub fn retrieve(
     }
 
     if !any_domain_match {
-        return RetrievalOutcome {
-            ok: false,
-            code: None,
-            source: None,
-            message: OtpError::NoMatchingOtp.message().to_string(),
-        };
+        return RetrievalOutcome::failure(OtpError::NoMatchingOtp);
     }
 
     classify(fresh_codes, fresh_source, any_expired)
@@ -146,34 +129,19 @@ fn classify(fresh: HashSet<String>, source: Option<Source>, any_expired: bool) -
     let count = codes.len();
 
     if count == 0 {
-        let msg = if any_expired {
-            OtpError::OtpExpired.message()
+        let err = if any_expired {
+            OtpError::OtpExpired
         } else {
-            OtpError::NoMatchingOtp.message()
+            OtpError::NoMatchingOtp
         };
-        return RetrievalOutcome {
-            ok: false,
-            code: None,
-            source: None,
-            message: msg.to_string(),
-        };
+        return RetrievalOutcome::failure(err);
     }
 
     if count == 1 {
-        return RetrievalOutcome {
-            ok: true,
-            code: Some(codes.into_iter().next().unwrap_or_default()),
-            source,
-            message: "One matching recent code found".to_string(),
-        };
+        return RetrievalOutcome::success(codes.into_iter().next().unwrap_or_default(), source);
     }
 
-    RetrievalOutcome {
-        ok: false,
-        code: None,
-        source: None,
-        message: OtpError::AmbiguousOtp.message().to_string(),
-    }
+    RetrievalOutcome::failure(OtpError::AmbiguousOtp)
 }
 
 /// Returns the current Unix epoch second.
@@ -189,7 +157,7 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::registry::DomainRegistry;
-    use crate::types::{OtpRequest, RawMessage, Source};
+    use crate::types::{Action, OtpRequest, RawMessage, Source};
 
     struct StaticReader {
         msgs: Vec<RawMessage>,
@@ -217,11 +185,10 @@ mod tests {
 
     fn test_request(max_age: u64) -> OtpRequest {
         OtpRequest {
-            action: "get_otp".into(),
+            action: Action::GetOtp,
             domain: "example.com".into(),
             max_age_seconds: max_age,
             wait_seconds: 5,
-            delivery_hint: None,
         }
     }
 
@@ -252,6 +219,7 @@ mod tests {
         assert_eq!(outcome.code.as_deref(), Some("123456"));
         assert_eq!(outcome.source, Some(Source::Sms));
         assert_eq!(outcome.message, "One matching recent code found");
+        assert_eq!(outcome.error, None);
     }
 
     #[test]
@@ -270,6 +238,7 @@ mod tests {
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("888888"));
         assert_eq!(outcome.source, Some(Source::Mail));
+        assert_eq!(outcome.error, None);
     }
 
     // ── no candidate → no_matching_otp ──
@@ -283,6 +252,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
+        assert_eq!(outcome.error, Some(OtpError::NoMatchingOtp));
         assert!(outcome.code.is_none());
     }
 
@@ -296,6 +266,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
+        assert_eq!(outcome.error, Some(OtpError::NoMatchingOtp));
     }
 
     #[test]
@@ -313,6 +284,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "no_matching_otp");
+        assert_eq!(outcome.error, Some(OtpError::NoMatchingOtp));
     }
 
     // ── 2+ distinct codes → ambiguous_otp ──
@@ -332,6 +304,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "ambiguous_otp");
+        assert_eq!(outcome.error, Some(OtpError::AmbiguousOtp));
     }
 
     #[test]
@@ -352,6 +325,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "ambiguous_otp");
+        assert_eq!(outcome.error, Some(OtpError::AmbiguousOtp));
     }
 
     // ── only expired → otp_expired ──
@@ -366,6 +340,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "otp_expired");
+        assert_eq!(outcome.error, Some(OtpError::OtpExpired));
     }
 
     // ── domain not configured ──
@@ -375,17 +350,17 @@ mod tests {
         let cfg = test_cfg();
         let reg = test_registry(&cfg);
         let req = OtpRequest {
-            action: "get_otp".into(),
+            action: Action::GetOtp,
             domain: "unknown.com".into(),
             max_age_seconds: 300,
             wait_seconds: 5,
-            delivery_hint: None,
         };
         let msgs = vec![msg(Source::Sms, "Someone", "OTP: 123456", 5)];
         let reader = StaticReader { msgs };
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "domain_not_configured");
+        assert_eq!(outcome.error, Some(OtpError::DomainNotConfigured));
     }
 
     // ── deduplication: same code from multiple messages → one result ──
@@ -403,6 +378,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("123456"));
+        assert_eq!(outcome.error, None);
     }
 
     // ── freshness: mixed fresh and expired, fresh wins ──
@@ -420,6 +396,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("444444"));
+        assert_eq!(outcome.error, None);
     }
 
     // ── subdomain alias match ──
@@ -439,6 +416,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("777777"));
+        assert_eq!(outcome.error, None);
     }
 
     // ── reader error propagation ──
@@ -447,7 +425,7 @@ mod tests {
 
     impl SourceReader for ErrReader {
         fn read(&self, _window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
-            Err(self.0.clone())
+            Err(self.0)
         }
     }
 
@@ -460,6 +438,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, &[&reader], &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "mail_unavailable");
+        assert_eq!(outcome.error, Some(OtpError::MailUnavailable));
     }
 
     #[test]
@@ -493,6 +472,7 @@ mod tests {
         let outcome = retrieve(&reg, &req, readers, &cfg);
         assert!(!outcome.ok);
         assert_eq!(outcome.message, "messages_db_unavailable");
+        assert_eq!(outcome.error, Some(OtpError::MessagesDbUnavailable));
     }
 
     // ── panicking reader degrades like a failed one ──

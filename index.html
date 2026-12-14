@@ -312,14 +312,8 @@ sender/brand aliases:</p>
   "action": "get_otp",
   "domain": "accounts.example.com",
   "max_age_seconds": 180,
-  "wait_seconds": 90,
-  "delivery_hint": "email"
+  "wait_seconds": 90
 }</code></pre>
-<p><code>delivery_hint</code> is optional and may be <code>phone</code>, <code>email</code>, or
-omitted. It is a <strong>hint only</strong> — the site's own verification step usually tells the
-user which channel was used, and the extension may detect that text, but a hint never restricts
-the query: the host always queries both sources and merges. Hints can only prioritize,
-never narrow into a wrong-source dead end.</p>
 <p><strong>Successful response:</strong></p>
 <pre><code>{
   "ok": true,
@@ -332,8 +326,12 @@ never narrow into a wrong-source dead end.</p>
   "ok": false,
   "code": null,
   "source": null,
-  "message": "No unique matching OTP found"
+  "error": "no_matching_otp",
+  "message": "no_matching_otp"
 }</code></pre>
+<p><code>error</code> carries the typed error reason as the catalog string; it is present only on
+unsuccessful responses, and <code>message</code> repeats it as the human string. Callers discriminate
+on the typed error, never on <code>message</code>.</p>
 <p><strong>Requirements:</strong></p>
 <ul>
   <li>Validate all request parameters.</li>
@@ -357,6 +355,8 @@ never narrow into a wrong-source dead end.</p>
   <tr><td>Only expired candidates</td><td><code>ok:false</code>, <code>message:"otp_expired"</code></td></tr>
   <tr><td>Wait window elapsed with no unique match</td><td><code>ok:false</code>, <code>message:"timeout"</code></td></tr>
 </table>
+<p>Every unsuccessful response above additionally carries <code>error</code> with the same catalog
+string (its typed representation); success responses omit it.</p>
 <p>If one source is unavailable but the other yields a unique match, the request succeeds —
 a missing source <em>degrades</em>, it does not fail the request. Both sources unavailable,
 or both available but ambiguous, fails closed.</p>

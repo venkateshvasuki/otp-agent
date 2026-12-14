@@ -9,6 +9,7 @@ use strum::{Display, EnumIter, EnumString, IntoStaticStr};
 #[derive(
     Debug,
     Clone,
+    Copy,
     PartialEq,
     Eq,
     Display,

@@ -96,6 +96,16 @@ describe("surfaceError", () => {
     surfaceError(null);
     expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "unknown_error");
   });
+
+  it("prefers the typed error field over message", () => {
+    surfaceError({ ok: false, error: "timeout", message: "ignored" });
+    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "timeout");
+  });
+
+  it("falls back to message when the typed error is absent", () => {
+    surfaceError({ ok: false, message: "timeout" });
+    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "timeout");
+  });
 });
 
 describe("isAllowedScheme", () => {

@@ -1273,6 +1273,7 @@ dependencies = [
  "otp-readers",
  "serde",
  "serde_json",
+ "strum",
 ]
 
 [[package]]
@@ -1282,6 +1283,7 @@ dependencies = [
  "otp-core",
  "serde",
  "serde_json",
+ "strum",
  "toml",
  "tray-icon",
  "winit",

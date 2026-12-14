@@ -72,6 +72,17 @@ test concurrently with theirs. (`cargo test` keeps its default test threads.)
 - Comments: default to none. Only a non-obvious *why*, one line, a few words. No ticket numbers, no TODOs.
 - Run `cargo fmt` before you finish a task.
 
+### Type safety
+
+- Closed sets of values are enums, not strings. Never make a category field a `String` and
+  never discriminate by matching on message strings.
+- Strings exist only for logging, error messages, and user-authored data (domains, aliases,
+  keywords).
+- Convert at boundaries: CLI arguments via clap `ValueEnum`, JSON via serde enums whose
+  `rename_all` keeps the wire strings stable. Parse into enums as early as possible.
+- Discriminate on typed fields (`RetrievalOutcome.error`), never on display strings
+  (`RetrievalOutcome.message`).
+
 ### Borrow checker
 
 - On a lifetime error, find the cause and make the smallest change: narrow a borrow, take ownership, or change

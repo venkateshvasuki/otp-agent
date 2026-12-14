@@ -12,7 +12,7 @@ use otp_core::config::Config;
 use otp_core::engine::{self, SourceReader};
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RetrievalOutcome};
+use otp_core::types::{Action, OtpRequest, RetrievalOutcome};
 use otp_readers::mail::MailReader;
 use otp_readers::messages::MessagesReader;
 
@@ -32,16 +32,6 @@ pub fn run_native_loop() {
     serve(&mut stdin.lock(), &mut stdout.lock(), &cfg);
 }
 
-/// Build a fail-closed RetrievalOutcome from an OtpError.
-fn failure(err: OtpError) -> RetrievalOutcome {
-    RetrievalOutcome {
-        ok: false,
-        code: None,
-        source: None,
-        message: err.message().to_string(),
-    }
-}
-
 /// Serve the Native Messaging protocol on generic reader/writer.
 pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
     loop {
@@ -50,7 +40,7 @@ pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
             Ok(None) => break,
             Err(_) => {
                 eprintln!("native host: protocol read error, sending invalid_request");
-                let resp = failure(OtpError::InvalidRequest);
+                let resp = RetrievalOutcome::failure(OtpError::InvalidRequest);
                 if let Ok(json) = serde_json::to_string(&resp) {
                     let _ = protocol::write_frame(writer, &json, cfg.max_frame_size);
                 }
@@ -60,7 +50,8 @@ pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
 
         let resp = handle_request(&frame, cfg);
         let json = serde_json::to_string(&resp).unwrap_or_else(|_| {
-            serde_json::to_string(&failure(OtpError::InvalidRequest)).unwrap_or_default()
+            serde_json::to_string(&RetrievalOutcome::failure(OtpError::InvalidRequest))
+                .unwrap_or_default()
         });
 
         if protocol::write_frame(writer, &json, cfg.max_frame_size).is_err() {
@@ -73,18 +64,16 @@ pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
 fn handle_request(payload: &str, cfg: &Config) -> RetrievalOutcome {
     let req: OtpRequest = match serde_json::from_str(payload) {
         Ok(r) => r,
-        Err(_) => {
-            eprintln!("native host: malformed JSON request");
-            return failure(OtpError::InvalidRequest);
+        // The serde error names the bad variant/type only; request frames
+        // carry no message bodies, so it is safe to log.
+        Err(e) => {
+            eprintln!("native host: invalid request: {e}");
+            return RetrievalOutcome::failure(OtpError::InvalidRequest);
         }
     };
 
-    match req.action.as_str() {
-        "get_otp" => execute_get_otp(&req, cfg),
-        _ => {
-            eprintln!("native host: unknown action '{}'", req.action);
-            failure(OtpError::InvalidRequest)
-        }
+    match req.action {
+        Action::GetOtp => execute_get_otp(&req, cfg),
     }
 }
 
@@ -111,7 +100,7 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
                 "native host: registry load failed at {registry_path}: {}",
                 e.message()
             );
-            return failure(e);
+            return RetrievalOutcome::failure(e);
         }
     };
 
@@ -166,12 +155,7 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
             "native host: domain {}: wait window elapsed after {attempts} retry attempt(s), returning timeout",
             capped_req.domain
         );
-        return RetrievalOutcome {
-            ok: false,
-            code: None,
-            source: None,
-            message: OtpError::Timeout.message().to_string(),
-        };
+        return RetrievalOutcome::failure(OtpError::Timeout);
     }
 
     outcome
@@ -184,15 +168,18 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
 /// `messages_db_unavailable`; a future single-reader path would surface
 /// these directly.
 fn sources_down(outcome: &RetrievalOutcome) -> bool {
-    outcome.message == OtpError::MessagesDbUnavailable.message()
-        || outcome.message == OtpError::MailUnavailable.message()
-        || outcome.message == OtpError::AccessDenied.message()
+    matches!(
+        outcome.error,
+        Some(OtpError::MessagesDbUnavailable)
+            | Some(OtpError::MailUnavailable)
+            | Some(OtpError::AccessDenied)
+    )
 }
 
 /// True when the outcome justifies retrying — no match yet, or sources
 /// were temporarily unavailable (the OTP may simply not have arrived).
 fn is_retryable(outcome: &RetrievalOutcome) -> bool {
-    outcome.message == OtpError::NoMatchingOtp.message() || sources_down(outcome)
+    matches!(outcome.error, Some(OtpError::NoMatchingOtp)) || sources_down(outcome)
 }
 
 fn build_readers(cfg: &Config) -> Vec<Box<dyn SourceReader>> {
@@ -234,35 +221,35 @@ fn expand_path(path: &str) -> String {
 mod tests {
     use super::*;
 
-    fn outcome(message: &str) -> RetrievalOutcome {
-        RetrievalOutcome {
-            ok: false,
-            code: None,
-            source: None,
-            message: message.to_string(),
-        }
-    }
-
     #[test]
     fn no_match_and_source_failures_are_retryable() {
-        assert!(is_retryable(&outcome(OtpError::NoMatchingOtp.message())));
-        assert!(sources_down(&outcome(
-            OtpError::MessagesDbUnavailable.message()
+        assert!(is_retryable(&RetrievalOutcome::failure(
+            OtpError::NoMatchingOtp
         )));
-        assert!(sources_down(&outcome(OtpError::MailUnavailable.message())));
-        assert!(sources_down(&outcome(OtpError::AccessDenied.message())));
+        assert!(sources_down(&RetrievalOutcome::failure(
+            OtpError::MessagesDbUnavailable
+        )));
+        assert!(sources_down(&RetrievalOutcome::failure(
+            OtpError::MailUnavailable
+        )));
+        assert!(sources_down(&RetrievalOutcome::failure(
+            OtpError::AccessDenied
+        )));
     }
 
     #[test]
     fn final_outcomes_are_not_retryable() {
-        for msg in [
-            OtpError::AmbiguousOtp.message(),
-            OtpError::OtpExpired.message(),
-            OtpError::DomainNotConfigured.message(),
-            OtpError::Timeout.message(),
-            OtpError::InvalidRequest.message(),
+        for err in [
+            OtpError::AmbiguousOtp,
+            OtpError::OtpExpired,
+            OtpError::DomainNotConfigured,
+            OtpError::Timeout,
+            OtpError::InvalidRequest,
         ] {
-            assert!(!is_retryable(&outcome(msg)), "{msg} must not retry");
+            assert!(
+                !is_retryable(&RetrievalOutcome::failure(err)),
+                "{err:?} must not retry"
+            );
         }
     }
 }

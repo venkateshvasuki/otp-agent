@@ -230,12 +230,9 @@ Simple request–response protocol over Native Messaging.
   "action": "get_otp",
   "domain": "accounts.example.com",
   "max_age_seconds": 180,
-  "wait_seconds": 90,
-  "delivery_hint": "email"
+  "wait_seconds": 90
 }
 ```
-
-`delivery_hint` is optional and may be `phone`, `email`, or omitted. It is a **hint only** — the site's own verification step usually tells the user which channel was used, and the extension may detect that text, but a hint never restricts the query: the host always queries both sources and merges. Hints can only prioritize, never narrow into a wrong-source dead end.
 
 **Successful response:**
 
@@ -255,9 +252,12 @@ Simple request–response protocol over Native Messaging.
   "ok": false,
   "code": null,
   "source": null,
-  "message": "No unique matching OTP found"
+  "error": "no_matching_otp",
+  "message": "no_matching_otp"
 }
 ```
+
+`error` carries the typed error reason as the catalog string; it is present only on unsuccessful responses, and `message` repeats it as the human string. Callers discriminate on the typed error, never on `message`.
 
 **Requirements:**
 
@@ -282,6 +282,8 @@ Simple request–response protocol over Native Messaging.
 | ≥2 plausible candidates (any source, incl. cross-source) | `ok:false`, `message:"ambiguous_otp"` |
 | Only expired candidates | `ok:false`, `message:"otp_expired"` |
 | Wait window elapsed with no unique match | `ok:false`, `message:"timeout"` |
+
+Every unsuccessful response above additionally carries `error` with the same catalog string (its typed representation); success responses omit it.
 
 If one source is unavailable but the other yields a unique match, the request succeeds — a missing source degrades, it does not fail the request. Both sources unavailable, or both available but ambiguous, fails closed.
 

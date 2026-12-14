@@ -8,6 +8,7 @@ use otp_core::engine::SourceReader;
 use otp_core::error::OtpError;
 use otp_core::types::{RawMessage, Source, TimeWindow};
 use rusqlite::OpenFlags;
+use std::str::FromStr;
 
 use crate::normalize;
 
@@ -103,10 +104,12 @@ fn row_to_message(
     cfg: &Config,
 ) -> Option<RawMessage> {
     let received_at = normalize::apple_epoch_to_utc(date, cfg.ns_threshold)?.timestamp();
-    let source = match service.as_deref() {
-        Some("SMS") => Source::Sms,
-        _ => Source::Imessage,
-    };
+    // chat.db's service value is raw data; anything that does not name a
+    // known source defaults to iMessage.
+    let source = service
+        .as_deref()
+        .and_then(|s| Source::from_str(s).ok())
+        .unwrap_or(Source::Imessage);
     let sender = normalize::sender_id(&sender_raw.unwrap_or_default());
     Some(RawMessage {
         source,

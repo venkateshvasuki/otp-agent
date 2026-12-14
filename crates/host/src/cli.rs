@@ -3,16 +3,17 @@
 //! CLI argument parsing for the otp-host binary.
 //! Supports `otp-host get --domain <HOST> --source messages|mail|gmail|all`.
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use otp_core::config::Config;
 use otp_core::engine::{self, SourceReader};
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
-use otp_core::types::{OtpRequest, RetrievalOutcome};
+use otp_core::types::{Action, OtpRequest, RetrievalOutcome};
 use otp_readers::gmail::GmailReader;
 use otp_readers::mail::MailReader;
 use otp_readers::messages::MessagesReader;
 use std::io;
+use strum::{Display, EnumString};
 
 /// CLI entry point for `otp-host`.
 #[derive(Debug, Parser)]
@@ -53,6 +54,16 @@ pub struct ValidateArgs {
     pub path: String,
 }
 
+/// The OTP sources the `get` subcommand can query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Display, EnumString)]
+#[strum(serialize_all = "lowercase")]
+pub enum SourceFilter {
+    Messages,
+    Mail,
+    Gmail,
+    All,
+}
+
 /// Arguments for the `get` subcommand.
 #[derive(Debug, Args)]
 pub struct GetArgs {
@@ -60,9 +71,9 @@ pub struct GetArgs {
     #[arg(long, value_name = "HOST")]
     pub domain: String,
 
-    /// OTP source to query: "messages", "mail", "gmail", or "all" (concurrently).
-    #[arg(long, value_name = "SOURCE", default_value = "all")]
-    pub source: String,
+    /// OTP source to query.
+    #[arg(long, value_name = "SOURCE", value_enum, default_value_t = SourceFilter::All)]
+    pub source: SourceFilter,
 
     /// Maximum age of messages to consider, in seconds.
     #[arg(long, value_name = "SECONDS", default_value = "180")]
@@ -89,16 +100,6 @@ pub struct GetArgs {
     pub debug: bool,
 }
 
-/// Build a failure outcome for a given error variant.
-fn failure(err: OtpError) -> RetrievalOutcome {
-    RetrievalOutcome {
-        ok: false,
-        code: None,
-        source: None,
-        message: err.message().to_string(),
-    }
-}
-
 /// Execute the `get` command: load registry, query sources, merge, run engine.
 pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
     let registry_path = expand_path(
@@ -109,7 +110,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
 
     let registry = match load_registry_file(&registry_path, cfg) {
         Ok(r) => r,
-        Err(e) => return failure(e),
+        Err(e) => return RetrievalOutcome::failure(e),
     };
 
     let token_path = expand_path(
@@ -118,19 +119,19 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
             .unwrap_or(otp_readers::gmail::DEFAULT_TOKEN_PATH),
     );
 
-    let readers: Vec<Box<dyn SourceReader>> = match args.source.as_str() {
-        "messages" => {
+    let readers: Vec<Box<dyn SourceReader>> = match args.source {
+        SourceFilter::Messages => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
             vec![Box::new(MessagesReader::new(db, cfg.clone()))]
         }
-        "mail" => {
+        SourceFilter::Mail => {
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
             vec![Box::new(MailReader::new(mail))]
         }
-        "gmail" => {
+        SourceFilter::Gmail => {
             vec![Box::new(GmailReader::new(token_path, cfg.clone()))]
         }
-        "all" => {
+        SourceFilter::All => {
             let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
             vec![
@@ -139,15 +140,13 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
                 Box::new(GmailReader::new(token_path, cfg.clone())) as Box<dyn SourceReader>,
             ]
         }
-        _ => return failure(OtpError::InvalidRequest),
     };
 
     let req = OtpRequest {
-        action: "get_otp".to_string(),
+        action: Action::GetOtp,
         domain: args.domain.clone(),
         max_age_seconds: args.max_age_seconds,
         wait_seconds: 0,
-        delivery_hint: None,
     };
 
     let reader_refs: Vec<&dyn SourceReader> = readers.iter().map(|r| r.as_ref()).collect();
@@ -197,4 +196,19 @@ fn expand_path(path: &str) -> String {
         }
     }
     path.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_filter_display_matches_clap_values() {
+        for variant in SourceFilter::value_variants() {
+            let possible = variant
+                .to_possible_value()
+                .expect("variant has a clap value");
+            assert_eq!(variant.to_string(), possible.get_name());
+        }
+    }
 }
