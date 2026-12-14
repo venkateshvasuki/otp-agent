@@ -82,8 +82,7 @@ it to decide whether a message or email came from the right sender for a given w
 ### Format
 
 The registry is a TOML file (default `~/.config/otp-agent/domains.toml`).
-An example lives at `example.domains.json` — TOML content despite the `.json`
-name, which the ticket history predates the format migration.
+An example lives at `example.domains.toml`.
 
 ```toml
 [domains]
