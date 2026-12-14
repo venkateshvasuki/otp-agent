@@ -32,7 +32,7 @@ fn req(max_age_seconds: u64) -> OtpRequest {
     OtpRequest {
         action: Action::GetOtp,
         domain: "example.com".into(),
-        max_age_seconds,
+        max_age_seconds: Some(max_age_seconds),
         wait_seconds: 5,
     }
 }
@@ -250,7 +250,7 @@ fn domain_not_configured_returns_error() {
     let r = OtpRequest {
         action: Action::GetOtp,
         domain: "unknown.com".into(),
-        max_age_seconds: 300,
+        max_age_seconds: Some(300),
         wait_seconds: 5,
     };
     let msgs = vec![msg(Source::Sms, "Someone", "OTP: 123456", 5)];

@@ -9,7 +9,6 @@
 
 use std::fs;
 use std::io::Read;
-use std::sync::OnceLock;
 
 use otp_core::config::Config;
 use otp_core::engine::SourceReader;
@@ -20,28 +19,7 @@ use crate::mail_identity;
 use crate::mime;
 use crate::normalize;
 
-/// Default path for the Gmail OAuth bearer token file.
-pub const DEFAULT_TOKEN_PATH: &str = "~/.config/otp-agent/gmail.token";
-
 const GMAIL_API_BASE: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
-
-/// Per-request timeout for the Gmail API in seconds.
-const GMAIL_TIMEOUT_SECS: u64 = 10;
-
-/// Response body cap: `format=raw` includes inline base64 attachments, so an
-/// oversized mail must not balloon inside the decoder.
-const GMAIL_MAX_BODY_BYTES: u64 = 10 * 1024 * 1024;
-
-/// Lazily-initialised `ureq` agent.
-fn gmail_agent() -> &'static ureq::Agent {
-    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(GMAIL_TIMEOUT_SECS)))
-            .build()
-            .into()
-    })
-}
 
 // ── Transport trait ────────────────────────────────────────────────
 
@@ -53,22 +31,40 @@ pub trait GmailTransport: Send + Sync {
 
 // ── Real transport ─────────────────────────────────────────────────
 
-struct RealTransport;
+struct RealTransport {
+    agent: ureq::Agent,
+    /// `format=raw` includes inline base64 attachments; an oversized mail
+    /// must not balloon inside the decoder.
+    max_body_bytes: u64,
+}
+
+impl RealTransport {
+    fn new(cfg: &Config) -> Self {
+        Self {
+            agent: ureq::Agent::config_builder()
+                .timeout_global(Some(std::time::Duration::from_secs(cfg.gmail_timeout_secs)))
+                .build()
+                .into(),
+            max_body_bytes: cfg.gmail_max_body_bytes,
+        }
+    }
+}
 
 impl GmailTransport for RealTransport {
     fn get(&self, url: &str, bearer_token: &str) -> Result<String, OtpError> {
-        let resp = gmail_agent()
+        let resp = self
+            .agent
             .get(url)
             .header("Authorization", &format!("Bearer {bearer_token}"))
             .call();
 
         match resp {
             Ok(r) => {
-                // An oversized body (attachment-heavy mail) fails the read
-                // and skips the message instead of ballooning memory.
+                // An oversized body fails the read and skips the message
+                // instead of ballooning memory.
                 let mut body = r.into_body();
                 body.with_config()
-                    .limit(GMAIL_MAX_BODY_BYTES)
+                    .limit(self.max_body_bytes)
                     .read_to_string()
                     .map_err(|_| OtpError::AccessDenied)
             }
@@ -102,10 +98,11 @@ pub struct GmailReader {
 impl GmailReader {
     /// Creates a reader that uses the OAuth bearer token at `token_path`.
     pub fn new(token_path: String, cfg: Config) -> Self {
+        let transport = Box::new(RealTransport::new(&cfg));
         Self {
             token_path,
             cfg,
-            transport: Box::new(RealTransport),
+            transport,
         }
     }
 

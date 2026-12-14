@@ -38,8 +38,11 @@ pub fn retrieve(
         None => return RetrievalOutcome::failure(OtpError::DomainNotConfigured),
     };
 
+    // An omitted request window falls back to the configured default.
+    let max_age = req.max_age_seconds.unwrap_or(cfg.default_max_age_seconds);
+
     let window = TimeWindow {
-        max_age_seconds: req.max_age_seconds,
+        max_age_seconds: max_age,
         wait_seconds: req.wait_seconds,
     };
 
@@ -87,7 +90,7 @@ pub fn retrieve(
 
         for extracted in extract_codes(&msg.body, cfg) {
             let age = now.saturating_sub(msg.received_at) as u64;
-            if age <= req.max_age_seconds {
+            if age <= max_age {
                 if fresh_codes.insert(extracted.code.clone()) {
                     fresh_source.get_or_insert(msg.source);
                 }
@@ -187,7 +190,7 @@ mod tests {
         OtpRequest {
             action: Action::GetOtp,
             domain: "example.com".into(),
-            max_age_seconds: max_age,
+            max_age_seconds: Some(max_age),
             wait_seconds: 5,
         }
     }
@@ -352,7 +355,7 @@ mod tests {
         let req = OtpRequest {
             action: Action::GetOtp,
             domain: "unknown.com".into(),
-            max_age_seconds: 300,
+            max_age_seconds: Some(300),
             wait_seconds: 5,
         };
         let msgs = vec![msg(Source::Sms, "Someone", "OTP: 123456", 5)];
