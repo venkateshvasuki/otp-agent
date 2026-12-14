@@ -6,7 +6,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use muda::{Menu, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIconBuilder};
 use winit::application::ApplicationHandler;
 use winit::event::StartCause;
@@ -18,8 +18,6 @@ use otp_core::config::Config;
 
 /// Seconds between status refreshes.
 const REFRESH_SECS: u64 = 3;
-/// Host stale threshold: host not seen this many seconds → stopped/not seen.
-const STALE_SECS: i64 = 30;
 
 fn main() {
     #[allow(clippy::expect_used)]
@@ -27,7 +25,7 @@ fn main() {
         .build()
         .expect("winit event loop creation");
 
-    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.set_control_flow(ControlFlow::Wait);
 
     let proxy = event_loop.create_proxy();
 
@@ -45,7 +43,6 @@ struct MenubarApp {
 
 impl MenubarApp {
     fn new(proxy: EventLoopProxy<()>) -> Self {
-        #[allow(clippy::unwrap_used)]
         let cfg = Config::load().unwrap_or_else(|e| {
             eprintln!("menubar: config load error ({e}), using defaults");
             Config::default()
@@ -67,7 +64,14 @@ impl MenubarApp {
     }
 
     fn build_initial_menu() -> Menu {
-        add_menu_items(Menu::new(), "starting…", "starting…", "…", "…", "…")
+        let labels = Labels {
+            agent: "Agent: starting…".into(),
+            chrome: "Chrome: starting…".into(),
+            messages: "Messages: …".into(),
+            mail: "Mail: …".into(),
+            gmail: "Gmail: …".into(),
+        };
+        add_menu_items(Menu::new(), &labels)
     }
 }
 
@@ -132,15 +136,8 @@ impl MenubarApp {
     }
 
     fn refresh_menu(&mut self) {
-        let labels = compute_labels();
-        let new_menu = add_menu_items(
-            Menu::new(),
-            &labels.agent,
-            &labels.chrome,
-            &labels.messages,
-            &labels.mail,
-            &labels.gmail,
-        );
+        let labels = compute_labels(self.cfg.status_stale_seconds);
+        let new_menu = add_menu_items(Menu::new(), &labels);
 
         if let Some(ref tray) = self.tray {
             tray.set_menu(Some(Box::new(new_menu)));
@@ -148,32 +145,33 @@ impl MenubarApp {
     }
 }
 
-#[allow(clippy::unwrap_used)]
-fn add_menu_items(
-    menu: Menu,
-    agent: &str,
-    chrome: &str,
-    messages: &str,
-    mail: &str,
-    gmail: &str,
-) -> Menu {
-    menu.append(&MenuItem::new(agent, false, None)).unwrap();
-    menu.append(&MenuItem::new(chrome, false, None)).unwrap();
-    menu.append(&PredefinedMenuItem::separator()).unwrap();
-    menu.append(&MenuItem::new(messages, false, None)).unwrap();
-    menu.append(&MenuItem::new(mail, false, None)).unwrap();
-    menu.append(&MenuItem::new(gmail, false, None)).unwrap();
-    menu.append(&PredefinedMenuItem::separator()).unwrap();
-    menu.append(&PredefinedMenuItem::quit(None)).unwrap();
+#[allow(clippy::expect_used)]
+fn add_menu_items(menu: Menu, labels: &Labels) -> Menu {
+    menu.append(&MenuItem::new(&labels.agent, false, None))
+        .expect("menu append");
+    menu.append(&MenuItem::new(&labels.chrome, false, None))
+        .expect("menu append");
+    menu.append(&PredefinedMenuItem::separator())
+        .expect("menu append");
+    menu.append(&MenuItem::new(&labels.messages, false, None))
+        .expect("menu append");
+    menu.append(&MenuItem::new(&labels.mail, false, None))
+        .expect("menu append");
+    menu.append(&MenuItem::new(&labels.gmail, false, None))
+        .expect("menu append");
+    menu.append(&PredefinedMenuItem::separator())
+        .expect("menu append");
+    menu.append(&PredefinedMenuItem::quit(None))
+        .expect("menu append");
     menu
 }
 
-fn compute_labels() -> Labels {
+fn compute_labels(stale_secs: u64) -> Labels {
     let doc = status::read();
     let now = current_epoch();
 
-    let (agent, chrome) = host_derived(&doc, now);
-    let (messages, mail) = access_derived(&doc, now);
+    let (agent, chrome) = host_derived(&doc, now, stale_secs);
+    let (messages, mail) = access_derived(&doc, now, stale_secs);
     let gmail = gmail_label(&doc);
 
     Labels {
@@ -185,17 +183,22 @@ fn compute_labels() -> Labels {
     }
 }
 
-fn host_derived(doc: &status::StatusDoc, now: i64) -> (&'static str, &'static str) {
+fn host_derived(
+    doc: &status::StatusDoc,
+    now: i64,
+    stale_secs: u64,
+) -> (&'static str, &'static str) {
     match doc.host_last_seen_at {
-        Some(ts) if now.saturating_sub(ts) <= STALE_SECS => ("running", "connected"),
-        Some(_) => ("stopped", "not seen"),
-        None => ("stopped", "not seen"),
+        Some(ts) if (now.saturating_sub(ts).max(0) as u64) <= stale_secs => {
+            ("running", "connected")
+        }
+        _ => ("stopped", "not seen"),
     }
 }
 
-fn access_derived(doc: &status::StatusDoc, now: i64) -> (String, String) {
+fn access_derived(doc: &status::StatusDoc, now: i64, stale_secs: u64) -> (String, String) {
     match &doc.access {
-        Some(block) if now.saturating_sub(block.probed_at) <= STALE_SECS => (
+        Some(block) if (now.saturating_sub(block.probed_at).max(0) as u64) <= stale_secs => (
             block.messages.as_display().to_string(),
             block.mail.as_display().to_string(),
         ),

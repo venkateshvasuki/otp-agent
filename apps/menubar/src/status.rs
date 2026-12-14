@@ -4,9 +4,12 @@
 //!
 //! The status file lives at `~/.config/otp-agent/status.json`.  Writers
 //! follow a read-merge-write protocol with a unique temp file + atomic
-//! rename so readers always observe a consistent snapshot (§9 / VAS-74).
+//! rename so readers always observe a consistent snapshot
+//! (docs/decisions/menu-bar.md).
 
 use serde::{Deserialize, Serialize};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::{fs, process};
 
@@ -20,6 +23,7 @@ pub enum AccessState {
 }
 
 impl AccessState {
+    /// The word the menu shows for this state.
     pub fn as_display(&self) -> &'static str {
         match self {
             AccessState::Ok => "ok",
@@ -49,6 +53,7 @@ pub enum GmailState {
 }
 
 impl GmailState {
+    /// The word the menu shows for this state.
     pub fn as_display(&self) -> &'static str {
         match self {
             GmailState::Ok => "ok",
@@ -82,17 +87,40 @@ pub struct RetrievalMeta {
 /// Read the current status document.  Returns a default-constructed
 /// (all `None`) document when the file is absent or unreadable.
 pub fn read() -> StatusDoc {
-    let path = status_path();
-    match fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
-        Err(_) => StatusDoc::default(),
+    read_at(&status_path())
+}
+
+/// Read the status document at `path`; a missing file is normal on first
+/// launch, a corrupt one is logged.
+fn read_at(path: &Path) -> StatusDoc {
+    match fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str(&text) {
+            Ok(doc) => doc,
+            Err(e) => {
+                eprintln!(
+                    "menubar: status file {} is corrupt ({e}), showing unknown",
+                    path.display()
+                );
+                StatusDoc::default()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => StatusDoc::default(),
+        Err(e) => {
+            eprintln!("menubar: cannot read status file {}: {e}", path.display());
+            StatusDoc::default()
+        }
     }
 }
 
 /// Write the tray-owned access block into the status file via
 /// read-merge-write under a unique temp file name.
 pub fn write_access(block: &AccessBlock) {
-    let path = status_path();
+    write_access_at(block, &status_path());
+}
+
+/// Read-merge-write `block` into the file at `path`.  Only the `access`
+/// field is owned by the tray; other writers' fields survive the merge.
+fn write_access_at(block: &AccessBlock, path: &Path) {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
 
     if let Err(e) = fs::create_dir_all(dir) {
@@ -100,7 +128,7 @@ pub fn write_access(block: &AccessBlock) {
         return;
     }
 
-    let mut doc = read();
+    let mut doc = read_at(path);
     doc.access = Some(block.clone());
 
     let json = match serde_json::to_string(&doc) {
@@ -112,7 +140,25 @@ pub fn write_access(block: &AccessBlock) {
     };
 
     let tmp = temp_path(dir);
-    if let Err(e) = fs::write(&tmp, &json) {
+    // The decision requires the status file to be owner-only (0600).
+    let opened = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp);
+    let mut file = match opened {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!(
+                "menubar: cannot create status temp file {}: {e}",
+                tmp.display()
+            );
+            let _ = fs::remove_file(&tmp);
+            return;
+        }
+    };
+    if let Err(e) = file.write_all(json.as_bytes()) {
         eprintln!(
             "menubar: cannot write status temp file {}: {e}",
             tmp.display()
@@ -120,7 +166,7 @@ pub fn write_access(block: &AccessBlock) {
         let _ = fs::remove_file(&tmp);
         return;
     }
-    if let Err(e) = fs::rename(&tmp, &path) {
+    if let Err(e) = fs::rename(&tmp, path) {
         eprintln!(
             "menubar: cannot rename status temp file {} → {}: {e}",
             tmp.display(),
@@ -171,7 +217,11 @@ fn expand_path(path: &str) -> PathBuf {
 }
 
 fn status_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_default();
+    status_path_for(&std::env::var("HOME").unwrap_or_default())
+}
+
+/// The status file path under a given home directory (test seam).
+fn status_path_for(home: &str) -> PathBuf {
     PathBuf::from(home).join(".config/otp-agent/status.json")
 }
 
@@ -182,17 +232,6 @@ fn temp_path(dir: &Path) -> PathBuf {
         .unwrap_or_default()
         .as_nanos();
     dir.join(format!(".status.{pid}.{now}.tmp"))
-}
-
-impl Default for AccessBlock {
-    fn default() -> Self {
-        Self {
-            messages: AccessState::Unavailable,
-            mail: AccessState::Unavailable,
-            gmail: GmailState::NotConfigured,
-            probed_at: 0,
-        }
-    }
 }
 
 /// **Safety guard:** the status document has no field that can hold an
@@ -250,5 +289,39 @@ mod tests {
             assert!(!text.chars().all(|c| c.is_ascii_digit()));
             assert!(text.len() < 20);
         }
+    }
+
+    #[test]
+    fn write_access_preserves_fields_it_does_not_own() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("menubar_merge_test_{}_{}", process::id(), id));
+        let path = status_path_for(&dir.to_string_lossy());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        // Seed a document written by another component (the host, later).
+        let seeded = StatusDoc {
+            access: None,
+            host_last_seen_at: Some(123),
+            last_retrieval: None,
+        };
+        fs::write(&path, serde_json::to_string(&seeded).unwrap()).unwrap();
+
+        let block = AccessBlock {
+            messages: AccessState::Ok,
+            mail: AccessState::Denied,
+            gmail: GmailState::NotConfigured,
+            probed_at: 456,
+        };
+        write_access_at(&block, &path);
+
+        let doc = read_at(&path);
+        assert_eq!(doc.host_last_seen_at, Some(123));
+        let access = doc.access.expect("access block written");
+        assert_eq!(access.messages, AccessState::Ok);
+        assert_eq!(access.mail, AccessState::Denied);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

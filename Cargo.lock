@@ -1593,7 +1593,6 @@ dependencies = [
 name = "otp-menubar"
 version = "0.1.0"
 dependencies = [
- "muda",
  "otp-core",
  "serde",
  "serde_json",
