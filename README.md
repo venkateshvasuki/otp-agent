@@ -100,8 +100,8 @@ An example lives at `example.domains.toml`.
 against each alias. A match succeeds when the domain equals an alias exactly, or when it
 is a dot-boundary subdomain of an alias (e.g. `mail.example.com` matches alias `example.com`).
 
-**SMS senders** (`Example Security`): the sender ID is matched by case-insensitive
-containment against each alias.
+**SMS senders** (`Example Security`): the sender ID is matched by whole-word token
+containment on alphanumeric boundaries (case-insensitive) against each alias.
 
 **Explicit association required.** When the sender does not itself contain the website
 domain, an explicit domain-to-sender alias entry is required. Without one, the sender

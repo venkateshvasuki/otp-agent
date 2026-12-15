@@ -162,18 +162,73 @@ fn load_rejects_verify_alias() {
 // -- non-email sender matching --------------------------------------------
 
 #[test]
-fn sender_contains_alias() {
+fn sender_whole_word_match() {
     let aliases = vec!["example".to_string()];
     assert!(DomainRegistry::alias_matches("Example Security", &aliases));
 }
 
 #[test]
-fn sender_does_not_contain_alias() {
+fn sender_whole_word_not_prefix() {
+    let aliases = vec!["example".to_string()];
+    assert!(!DomainRegistry::alias_matches("NotExample", &aliases));
+}
+
+#[test]
+fn sender_whole_word_not_suffix() {
+    let aliases = vec!["example".to_string()];
+    assert!(!DomainRegistry::alias_matches("Example2", &aliases));
+}
+
+#[test]
+fn sender_whole_word_not_embedded() {
+    let aliases = vec!["example".to_string()];
+    assert!(!DomainRegistry::alias_matches("myexample", &aliases));
+}
+
+#[test]
+fn sender_multi_word_alias_with_spaces() {
+    let aliases = vec!["example inc".to_string()];
+    assert!(DomainRegistry::alias_matches("Example Inc", &aliases));
+}
+
+#[test]
+fn sender_no_match_unrelated() {
     let aliases = vec!["example".to_string()];
     assert!(!DomainRegistry::alias_matches(
         "Totally Unrelated",
         &aliases
     ));
+}
+
+#[test]
+fn sender_hyphen_separated_matches() {
+    // "Example-Security" has hyphens as non-alnum boundaries; alias "example" is a whole word
+    let aliases = vec!["example".to_string()];
+    assert!(DomainRegistry::alias_matches("Example-Security", &aliases));
+}
+
+#[test]
+fn sender_multibyte_no_panic() {
+    let aliases = vec!["example".to_string()];
+    // CJK bytes are non-alnum, so "example" is a whole-word match
+    assert!(DomainRegistry::alias_matches("你好example世界", &aliases));
+    // Alias not present — no panic, no match
+    assert!(!DomainRegistry::alias_matches("你好 世界", &aliases));
+}
+
+#[test]
+fn sender_multibyte_alias_no_panic() {
+    let aliases = vec!["例".to_string()];
+    // First candidate sits inside "Payment" — boundary fails, advance
+    // must step over the multi-byte alias head without panicking
+    assert!(!DomainRegistry::alias_matches("Payment例", &aliases));
+}
+
+#[test]
+fn sender_multibyte_alias_bounded_match() {
+    let aliases = vec!["例".to_string()];
+    // The alias stands alone on non-alnum boundaries — whole-word match
+    assert!(DomainRegistry::alias_matches("例 Security", &aliases));
 }
 
 // -- empty / edge cases ---------------------------------------------------
