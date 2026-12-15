@@ -8,7 +8,7 @@ use chrono::{DateTime, TimeZone, Utc};
 pub(crate) const APPLE_EPOCH_SECONDS: i64 = 978_307_200;
 
 /// Nanoseconds per second.
-const NANOS_PER_SECOND: i64 = 1_000_000_000;
+pub(crate) const NANOS_PER_SECOND: i64 = 1_000_000_000;
 
 /// Converts an Apple-epoch timestamp to a UTC [`DateTime`].
 ///
