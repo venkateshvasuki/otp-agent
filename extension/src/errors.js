@@ -37,10 +37,10 @@ export function surfaceError(response) {
 }
 
 /**
- * Design §7: accept only http: and https: pages.
+ * VAS-95 decision: inject and fill only on HTTPS pages.
  * @param {string} protocol
  * @returns {boolean}
  */
 export function isAllowedScheme(protocol) {
-  return protocol === "http:" || protocol === "https:";
+  return protocol === "https:";
 }

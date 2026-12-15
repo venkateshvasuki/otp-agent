@@ -2,7 +2,8 @@
 
 A local-first macOS OTP retrieval and autofill agent. A Rust native host reads Apple Messages
 (`chat.db`) and Apple Mail (`.emlx`) **read-only**, extracts one OTP with deterministic rules,
-and a Chrome MV3 extension fills the field.
+and a Chrome MV3 extension fills the field. The extension injects only into HTTPS pages; plaintext
+HTTP pages are excluded.
 
 ## Requirements
 
