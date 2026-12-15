@@ -216,6 +216,21 @@ fn sender_multibyte_no_panic() {
     assert!(!DomainRegistry::alias_matches("你好 世界", &aliases));
 }
 
+#[test]
+fn sender_multibyte_alias_no_panic() {
+    let aliases = vec!["例".to_string()];
+    // First candidate sits inside "Payment" — boundary fails, advance
+    // must step over the multi-byte alias head without panicking
+    assert!(!DomainRegistry::alias_matches("Payment例", &aliases));
+}
+
+#[test]
+fn sender_multibyte_alias_bounded_match() {
+    let aliases = vec!["例".to_string()];
+    // The alias stands alone on non-alnum boundaries — whole-word match
+    assert!(DomainRegistry::alias_matches("例 Security", &aliases));
+}
+
 // -- empty / edge cases ---------------------------------------------------
 
 #[test]

@@ -217,7 +217,8 @@ fn whole_word_match(haystack: &str, needle: &str) -> bool {
         if left_boundary && right_boundary {
             return true;
         }
-        start = abs_pos + 1;
+        // Advance past one whole char so overlapping occurrences still match
+        start = abs_pos + haystack[abs_pos..].chars().next().map_or(1, char::len_utf8);
     }
     false
 }
@@ -539,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn alias_brand_substring() {
+    fn alias_brand_whole_word() {
         let aliases = vec!["example".to_string()];
         assert!(DomainRegistry::alias_matches("Example Security", &aliases));
     }
