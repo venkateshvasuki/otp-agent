@@ -13,7 +13,7 @@ describe("request cooldown and navigation cancellation", () => {
     }));
 
     globalThis.chrome = {
-      runtime: { sendNativeMessage: vi.fn() },
+      runtime: { sendMessage: vi.fn() },
     };
 
     Object.defineProperty(window, "location", {
@@ -36,7 +36,7 @@ describe("request cooldown and navigation cancellation", () => {
 
   it("does not issue a second request while one is in flight", async () => {
     let resolve1;
-    chrome.runtime.sendNativeMessage.mockImplementation(
+    chrome.runtime.sendMessage.mockImplementation(
       () => new Promise((r) => { resolve1 = r; }),
     );
 
@@ -52,12 +52,12 @@ describe("request cooldown and navigation cancellation", () => {
     await p1;
     await p2;
 
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it("invalidates an in-flight request when location.href changes", async () => {
     let resolve1;
-    chrome.runtime.sendNativeMessage.mockImplementation(
+    chrome.runtime.sendMessage.mockImplementation(
       () => new Promise((r) => { resolve1 = r; }),
     );
 
@@ -81,12 +81,12 @@ describe("request cooldown and navigation cancellation", () => {
     await promise;
 
     expect(input.value).toBe("");
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it("fills the field on a successful round-trip", async () => {
     let resolve1;
-    chrome.runtime.sendNativeMessage.mockImplementation(
+    chrome.runtime.sendMessage.mockImplementation(
       () => new Promise((r) => { resolve1 = r; }),
     );
 
@@ -99,7 +99,7 @@ describe("request cooldown and navigation cancellation", () => {
     await promise;
 
     expect(input.value).toBe("123456");
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -116,7 +116,7 @@ describe("tryAutofill split-OTP path", () => {
     }));
 
     globalThis.chrome = {
-      runtime: { sendNativeMessage: vi.fn() },
+      runtime: { sendMessage: vi.fn() },
     };
 
     Object.defineProperty(window, "location", {
@@ -153,7 +153,7 @@ describe("tryAutofill split-OTP path", () => {
 
   it("does not issue a second split request while one is in flight", async () => {
     let resolve1;
-    chrome.runtime.sendNativeMessage.mockImplementation(
+    chrome.runtime.sendMessage.mockImplementation(
       () => new Promise((r) => { resolve1 = r; }),
     );
 
@@ -167,12 +167,12 @@ describe("tryAutofill split-OTP path", () => {
     await p1;
     await p2;
 
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it("aborts a split fill when location.href changes while in-flight", async () => {
     let resolve1;
-    chrome.runtime.sendNativeMessage.mockImplementation(
+    chrome.runtime.sendMessage.mockImplementation(
       () => new Promise((r) => { resolve1 = r; }),
     );
 
@@ -194,12 +194,12 @@ describe("tryAutofill split-OTP path", () => {
     await promise;
 
     expect(boxes.every((b) => b.value === "")).toBe(true);
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it("aborts a split fill when a box goes stale (removed from DOM)", async () => {
     let resolve1;
-    chrome.runtime.sendNativeMessage.mockImplementation(
+    chrome.runtime.sendMessage.mockImplementation(
       () => new Promise((r) => { resolve1 = r; }),
     );
 
@@ -214,12 +214,12 @@ describe("tryAutofill split-OTP path", () => {
     await promise;
 
     expect(boxes.slice(1).every((b) => b.value === "")).toBe(true);
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it("aborts a split fill when re-detection returns zero groups", async () => {
     let resolve1;
-    chrome.runtime.sendNativeMessage.mockImplementation(
+    chrome.runtime.sendMessage.mockImplementation(
       () => new Promise((r) => { resolve1 = r; }),
     );
 
@@ -232,12 +232,12 @@ describe("tryAutofill split-OTP path", () => {
     resolve1({ ok: true, code: "123456" });
     await promise;
 
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it("aborts a split fill when a box is pre-filled (allEmpty fails)", async () => {
     let resolve1;
-    chrome.runtime.sendNativeMessage.mockImplementation(
+    chrome.runtime.sendMessage.mockImplementation(
       () => new Promise((r) => { resolve1 = r; }),
     );
 
@@ -255,12 +255,12 @@ describe("tryAutofill split-OTP path", () => {
     expect(boxes[3].value).toBe("");
     expect(boxes[4].value).toBe("");
     expect(boxes[5].value).toBe("");
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it("aborts a split fill when code length mismatches boxes (fail-closed)", async () => {
     let resolve1;
-    chrome.runtime.sendNativeMessage.mockImplementation(
+    chrome.runtime.sendMessage.mockImplementation(
       () => new Promise((r) => { resolve1 = r; }),
     );
 
@@ -272,12 +272,12 @@ describe("tryAutofill split-OTP path", () => {
     await promise;
 
     expect(boxes.every((b) => b.value === "")).toBe(true);
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it("fills a 6-box split group left-to-right on exact match", async () => {
     let resolve1;
-    chrome.runtime.sendNativeMessage.mockImplementation(
+    chrome.runtime.sendMessage.mockImplementation(
       () => new Promise((r) => { resolve1 = r; }),
     );
 
@@ -293,12 +293,12 @@ describe("tryAutofill split-OTP path", () => {
     expect(boxes[3].value).toBe("4");
     expect(boxes[4].value).toBe("5");
     expect(boxes[5].value).toBe("6");
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it("takes the split path over the single-input path when both exist", async () => {
     let resolve1;
-    chrome.runtime.sendNativeMessage.mockImplementation(
+    chrome.runtime.sendMessage.mockImplementation(
       () => new Promise((r) => { resolve1 = r; }),
     );
 
@@ -317,6 +317,6 @@ describe("tryAutofill split-OTP path", () => {
     expect(boxes[0].value).toBe("1");
     // Single input was NOT filled (split path returned early)
     expect(single.value).toBe("");
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 });

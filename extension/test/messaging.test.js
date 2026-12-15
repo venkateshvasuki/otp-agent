@@ -7,7 +7,7 @@ describe("requestOTP", () => {
   beforeEach(async () => {
     globalThis.chrome = {
       runtime: {
-        sendNativeMessage: vi.fn(),
+        sendMessage: vi.fn(),
       },
     };
     const mod = await import("../src/messaging.js");
@@ -18,8 +18,8 @@ describe("requestOTP", () => {
     delete globalThis.chrome;
   });
 
-  it("calls sendNativeMessage with the hostname as domain", async () => {
-    chrome.runtime.sendNativeMessage.mockResolvedValue({
+  it("calls sendMessage with the hostname as domain", async () => {
+    chrome.runtime.sendMessage.mockResolvedValue({
       ok: true,
       code: "123456",
       source: "messages",
@@ -27,15 +27,16 @@ describe("requestOTP", () => {
 
     await requestOTP("accounts.example.com");
 
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledWith(
-      "com.otpagent.host",
-      { action: "get_otp", domain: "accounts.example.com", wait_seconds: 15 },
-    );
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+      action: "get_otp",
+      domain: "accounts.example.com",
+      wait_seconds: 15,
+    });
   });
 
-  it("returns null when sendNativeMessage rejects", async () => {
-    chrome.runtime.sendNativeMessage.mockRejectedValue(
-      new Error("host not found"),
+  it("returns null when sendMessage rejects", async () => {
+    chrome.runtime.sendMessage.mockRejectedValue(
+      new Error("background unreachable"),
     );
 
     const result = await requestOTP("example.com");
@@ -44,16 +45,16 @@ describe("requestOTP", () => {
   });
 
   it("passes the domain through unchanged", async () => {
-    chrome.runtime.sendNativeMessage.mockResolvedValue({
+    chrome.runtime.sendMessage.mockResolvedValue({
       ok: true,
       code: "456789",
     });
 
     await requestOTP("login.example.com");
 
-    const call = chrome.runtime.sendNativeMessage.mock.calls[0];
-    expect(call[1].domain).toBe("login.example.com");
-    expect(call[1].wait_seconds).toBe(15);
+    const call = chrome.runtime.sendMessage.mock.calls[0];
+    expect(call[0].domain).toBe("login.example.com");
+    expect(call[0].wait_seconds).toBe(15);
   });
 
   it("applies host config from the response", async () => {
@@ -61,7 +62,7 @@ describe("requestOTP", () => {
       "../src/config.js"
     );
     _resetConfig();
-    chrome.runtime.sendNativeMessage.mockResolvedValue({
+    chrome.runtime.sendMessage.mockResolvedValue({
       ok: true,
       code: "112233",
       config: { native_timeout_ms: 75_000 },

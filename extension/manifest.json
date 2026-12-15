@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "description": "Local-first OTP autofill agent for Chrome",
   "permissions": ["nativeMessaging"],
+  "background": {
+    "service_worker": "dist/background.js"
+  },
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
