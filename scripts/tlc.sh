@@ -16,27 +16,33 @@ TLAPLUS_COMMIT="5e4bb0c6d36f18541dce9c5b22bc077b8445d5ff"
 mkdir -p "$CACHE_DIR"
 
 # Verify cached jar's SHA-256 against its stored companion; purge on mismatch
-if [ -f "$JAR" ] && [ -f "${JAR}.sha256" ]; then
-  EXPECTED=$(cat "${JAR}.sha256")
-  ACTUAL=$(shasum -a 256 "$JAR" | cut -d' ' -f1)
-  if [ "$ACTUAL" != "$EXPECTED" ]; then
-    echo "==> Cached jar SHA-256 mismatch; rebuilding ..."
-    echo "  expected: $EXPECTED"
-    echo "  actual:   $ACTUAL"
-    rm -f "$JAR" "${JAR}.sha256"
+# or missing companion, so every cached jar is verified
+if [ -f "$JAR" ]; then
+  if [ ! -f "${JAR}.sha256" ]; then
+    echo "==> Cached jar missing companion .sha256; rebuilding ..."
+    rm -f "$JAR"
+  else
+    EXPECTED=$(cat "${JAR}.sha256")
+    ACTUAL=$(shasum -a 256 "$JAR" | cut -d' ' -f1)
+    if [ "$ACTUAL" != "$EXPECTED" ]; then
+      echo "==> Cached jar SHA-256 mismatch; rebuilding ..."
+      echo "  expected: $EXPECTED"
+      echo "  actual:   $ACTUAL"
+      rm -f "$JAR" "${JAR}.sha256"
+    fi
   fi
 fi
 
 if [ ! -f "$JAR" ]; then
   BUILD_DIR="$CACHE_DIR/tlaplus-build"
   rm -rf "$BUILD_DIR"
-  echo "==> Cloning tlaplus at $TLAPLUS_COMMIT ..."
-  git clone --depth 1 "$TLAPLUS_REPO" "$BUILD_DIR"
-  git -C "$BUILD_DIR" fetch --depth 1 origin "$TLAPLUS_COMMIT"
-  git -C "$BUILD_DIR" checkout "$TLAPLUS_COMMIT"
+  echo "==> Fetching tlaplus at $TLAPLUS_COMMIT ..."
+  git init "$BUILD_DIR"
+  git -C "$BUILD_DIR" fetch --depth 1 "$TLAPLUS_REPO" "$TLAPLUS_COMMIT"
+  git -C "$BUILD_DIR" -c advice.detachedHead=false checkout FETCH_HEAD
   echo "==> Building tla2tools.jar ..."
   TLATOOLS_DIR="$BUILD_DIR/tlatools/org.lamport.tlatools"
-  # ant compile-dist expects test-class directory to exist
+  # ant compile dist expects test-class directory to exist
   mkdir -p "$TLATOOLS_DIR/test-class"
   ant -f "$TLATOOLS_DIR/customBuild.xml" compile dist
   cp "$TLATOOLS_DIR/dist/tla2tools.jar" "${JAR}.part"

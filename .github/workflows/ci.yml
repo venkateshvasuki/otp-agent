@@ -64,8 +64,6 @@ jobs:
     needs: detect
     if: needs.detect.outputs.spec == 'true'
     runs-on: ubuntu-latest
-    env:
-      TLAPLUS_COMMIT: 5e4bb0c6d36f18541dce9c5b22bc077b8445d5ff
     steps:
       # actions/checkout@v4 (11d5960)
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -81,9 +79,8 @@ jobs:
           path: |
             .tla-cache/tla2tools.jar
             .tla-cache/tla2tools.jar.sha256
-          key: tla2tools-v1-${{ env.TLAPLUS_COMMIT }}
+          key: tla2tools-v1-${{ hashFiles('scripts/tlc.sh') }}
       - name: Install Ant
-        if: steps.cache-jar.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y ant
       - name: TLC
         run: bash scripts/tlc.sh
