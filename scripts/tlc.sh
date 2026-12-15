@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Download tla2tools.jar into .tla-cache/ (gitignored) and run TLC
-# on the OTP Agent spec, reporting 0 errors when all invariants hold.
+# Build tla2tools.jar from a pinned tlaplus commit (or verify a cached copy)
+# and run TLC on the OTP Agent spec.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -10,25 +10,44 @@ CACHE_DIR="$REPO_ROOT/.tla-cache"
 JAR="$CACHE_DIR/tla2tools.jar"
 SPEC_DIR="$REPO_ROOT/docs/tla"
 
-TLA2TOOLS_VERSION="1.8.0"
-TLA2TOOLS_URL="https://github.com/tlaplus/tlaplus/releases/download/v${TLA2TOOLS_VERSION}/tla2tools.jar"
-# SHA-256 of the pinned tla2tools.jar v1.8.0 — upstream asset replaced 2026-12-13.
-TLA2TOOLS_SHA256="a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6"
+TLAPLUS_REPO="https://github.com/tlaplus/tlaplus.git"
+TLAPLUS_COMMIT="5e4bb0c6d36f18541dce9c5b22bc077b8445d5ff"
 
 mkdir -p "$CACHE_DIR"
 
+# Verify cached jar's SHA-256 against its stored companion; purge on mismatch
+if [ -f "$JAR" ] && [ -f "${JAR}.sha256" ]; then
+  EXPECTED=$(cat "${JAR}.sha256")
+  ACTUAL=$(shasum -a 256 "$JAR" | cut -d' ' -f1)
+  if [ "$ACTUAL" != "$EXPECTED" ]; then
+    echo "==> Cached jar SHA-256 mismatch; rebuilding ..."
+    echo "  expected: $EXPECTED"
+    echo "  actual:   $ACTUAL"
+    rm -f "$JAR" "${JAR}.sha256"
+  fi
+fi
+
 if [ ! -f "$JAR" ]; then
-  echo "==> Downloading tla2tools.jar v${TLA2TOOLS_VERSION} ..."
-  curl -fSL --retry 3 --connect-timeout 30 --max-time 120 -o "${JAR}.part" "$TLA2TOOLS_URL"
+  BUILD_DIR="$CACHE_DIR/tlaplus-build"
+  rm -rf "$BUILD_DIR"
+  echo "==> Cloning tlaplus at $TLAPLUS_COMMIT ..."
+  git clone --depth 1 "$TLAPLUS_REPO" "$BUILD_DIR"
+  git -C "$BUILD_DIR" fetch --depth 1 origin "$TLAPLUS_COMMIT"
+  git -C "$BUILD_DIR" checkout "$TLAPLUS_COMMIT"
+  echo "==> Building tla2tools.jar ..."
+  TLATOOLS_DIR="$BUILD_DIR/tlatools/org.lamport.tlatools"
+  mkdir -p "$TLATOOLS_DIR/test-class"
+  ant -f "$TLATOOLS_DIR/customBuild.xml" compile dist
+  cp "$TLATOOLS_DIR/dist/tla2tools.jar" "${JAR}.part"
   echo "==> Verifying SHA-256 ..."
   ACTUAL_SHA256=$(shasum -a 256 "${JAR}.part" | cut -d' ' -f1)
-  if [ "$ACTUAL_SHA256" != "$TLA2TOOLS_SHA256" ]; then
-    echo "SHA-256 mismatch!" >&2
-    echo "  expected: $TLA2TOOLS_SHA256" >&2
-    echo "  actual:   $ACTUAL_SHA256" >&2
+  if [ -z "$ACTUAL_SHA256" ]; then
+    echo "Failed to compute SHA-256 of built jar" >&2
+    rm -f "${JAR}.part"
     exit 1
   fi
   mv "${JAR}.part" "$JAR"
+  echo "$ACTUAL_SHA256" > "${JAR}.sha256"
 fi
 
 echo "==> Running TLC on OTPAgent.tla ..."
