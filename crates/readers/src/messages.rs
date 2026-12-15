@@ -61,7 +61,6 @@ pub fn query_messages(
     let now = Utc::now();
     let cutoff_unix = now.timestamp() - max_age_seconds as i64;
     let cutoff_apple = cutoff_unix - normalize::APPLE_EPOCH_SECONDS;
-    let cutoff_apple_ns = cutoff_apple * normalize::NANOS_PER_SECOND;
 
     let query = if has_attributed_body {
         MESSAGES_SQL_WITH_BODY
@@ -76,7 +75,6 @@ pub fn query_messages(
         .query_map(
             rusqlite::named_params! {
                 ":cutoff_s": cutoff_apple,
-                ":cutoff_ns": cutoff_apple_ns,
                 ":limit": cfg.messages_limit,
             },
             |row| {
@@ -110,7 +108,7 @@ const MESSAGES_SQL_WITH_BODY: &str = "
     LEFT JOIN handle h ON m.handle_id = h.ROWID
     WHERE m.is_from_me = 0
       AND (m.text IS NOT NULL OR m.attributedBody IS NOT NULL)
-      AND (m.date >= :cutoff_s OR m.date >= :cutoff_ns)
+      AND m.date >= :cutoff_s
     ORDER BY m.date DESC
     LIMIT :limit
 ";
@@ -121,7 +119,7 @@ const MESSAGES_SQL_TEXT_ONLY: &str = "
     LEFT JOIN handle h ON m.handle_id = h.ROWID
     WHERE m.is_from_me = 0
       AND m.text IS NOT NULL
-      AND (m.date >= :cutoff_s OR m.date >= :cutoff_ns)
+      AND m.date >= :cutoff_s
     ORDER BY m.date DESC
     LIMIT :limit
 ";

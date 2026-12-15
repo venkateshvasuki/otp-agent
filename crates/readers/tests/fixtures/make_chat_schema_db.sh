@@ -54,6 +54,8 @@ frag() {
   make_row 5 NULL "$body_code_two_hex" "$old_ns" iMessage 1 0
   # 6: old second-unit row -> cut off by the window.
   make_row 6 'Old text: 667788' NULL "$old_apple" iMessage 2 0
+  # 7: recent row with BOTH text and attributedBody -> text wins.
+  make_row 7 'Text wins over blob: 999888' "$body_code_two_hex" "$recent_ns" iMessage 1 0
 }
 
 {

@@ -201,7 +201,7 @@ fn messages_decodes_attributed_body_when_text_null() {
         .expect("NULL-text recent row must decode from attributedBody");
     assert_eq!(decoded.source, Source::Imessage);
     assert_eq!(decoded.sender, "+15551234567");
-    assert_eq!(msgs.len(), 2, "two recent rows expected");
+    assert_eq!(msgs.len(), 3, "three recent rows expected");
 }
 
 #[test]
@@ -243,5 +243,26 @@ fn messages_malformed_attributed_body_skipped() {
         bodies.contains(&"Recent seconds: 445566"),
         "second-unit row missing; bodies: {bodies:?}"
     );
-    assert_eq!(msgs.len(), 2, "malformed row must be skipped, not fatal");
+    assert!(
+        bodies.contains(&"Text wins over blob: 999888"),
+        "text-wins row missing; bodies: {bodies:?}"
+    );
+    assert_eq!(msgs.len(), 3, "malformed row must be skipped, not fatal");
+}
+
+#[test]
+fn messages_text_wins_over_attributed_body_when_both_present() {
+    #[allow(clippy::unwrap_used)]
+    let msgs = messages::query_messages(&schema_db_path(), RECENT_WINDOW_SECONDS, &cfg()).unwrap();
+    let both = msgs
+        .iter()
+        .find(|m| m.body == "Text wins over blob: 999888")
+        .expect("row with both text and attributedBody must be returned");
+    assert_eq!(both.source, Source::Imessage);
+    assert_eq!(both.sender, "+15551234567");
+    // The blob for row 7 decodes to "OTP: 789012"; text must win.
+    assert!(
+        !msgs.iter().any(|m| m.body == "OTP: 789012"),
+        "blob body must not surface when text is present; got: {msgs:?}"
+    );
 }
