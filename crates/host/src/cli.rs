@@ -128,7 +128,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         }
         SourceFilter::Mail => {
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
-            vec![Box::new(MailReader::new(mail))]
+            vec![Box::new(MailReader::new(mail, cfg.mail_max_message_bytes))]
         }
         SourceFilter::Gmail => {
             vec![Box::new(GmailReader::new(token_path, cfg.clone()))]
@@ -138,7 +138,8 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
             let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
             vec![
                 Box::new(MessagesReader::new(db, cfg.clone())) as Box<dyn SourceReader>,
-                Box::new(MailReader::new(mail)) as Box<dyn SourceReader>,
+                Box::new(MailReader::new(mail, cfg.mail_max_message_bytes))
+                    as Box<dyn SourceReader>,
                 Box::new(GmailReader::new(token_path, cfg.clone())) as Box<dyn SourceReader>,
             ]
         }

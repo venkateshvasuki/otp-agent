@@ -100,6 +100,9 @@ default_max_age_seconds = 180
 # Server-side cap on the wait window for retry/backoff (design §5): 5 minutes.
 server_max_wait_seconds = 300
 
+# Max bytes per .emlx file before skipping it entirely.
+mail_max_message_bytes = 10_485_760
+
 default_mail_path = "~/Library/Mail"
 
 default_registry_path = "~/.config/otp-agent/domains.toml"
