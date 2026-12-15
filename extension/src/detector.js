@@ -46,7 +46,18 @@ function isOTPInput(input, root) {
 }
 
 function keywordMatch(str) {
-  return OTP_KEYWORDS.some((kw) => str.includes(kw));
+  return OTP_KEYWORDS.some((kw) => {
+    const idx = str.indexOf(kw);
+    if (idx === -1) return false;
+
+    const before = idx === 0 || !isWordChar(str[idx - 1]);
+    const after = idx + kw.length === str.length || !isWordChar(str[idx + kw.length]);
+    return before && after;
+  });
+}
+
+function isWordChar(ch) {
+  return ch >= "a" && ch <= "z";
 }
 
 function hasOTPLabel(input, root) {
@@ -74,7 +85,7 @@ function resolveById(root, id) {
   if (root.getElementById) {
     return root.getElementById(id);
   }
-  return root.querySelector('[id="' + id + '"]');
+  return root.querySelector("[id=" + CSS.escape(id) + "]");
 }
 
 /**

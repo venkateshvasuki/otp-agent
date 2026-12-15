@@ -4,9 +4,13 @@ import { fillOTPField } from "./fill.js";
 import { fillSplitOTPGroup } from "./split.js";
 import { observeOTPFields } from "./observer.js";
 import { surfaceError, isAllowedScheme } from "./errors.js";
+import { requestCooldownMs } from "./config.js";
 
 /** One in-flight request per tab: the href at request start, or null. */
 let pending = null;
+
+/** Timestamp (ms) until which new requests are suppressed after a failed/empty response. */
+let cooldownUntil = 0;
 
 /**
  * Best-effort autofill: detect an OTP field, request a code from the
@@ -33,6 +37,9 @@ export async function tryAutofill() {
   // Cooldown: one request in-flight at a time.
   if (pending) return;
 
+  // Cooldown: suppress after a failed/empty response.
+  if (Date.now() < cooldownUntil) return;
+
   pending = window.location.href;
   const requestHref = pending;
 
@@ -48,6 +55,7 @@ export async function tryAutofill() {
 
   if (!response || !response.ok) {
     surfaceError(response);
+    cooldownUntil = Date.now() + requestCooldownMs();
     return;
   }
 
@@ -72,6 +80,8 @@ async function tryAutofillSplit(groups) {
 
   if (pending) return;
 
+  if (Date.now() < cooldownUntil) return;
+
   pending = window.location.href;
   const requestHref = pending;
 
@@ -86,6 +96,7 @@ async function tryAutofillSplit(groups) {
 
   if (!response || !response.ok) {
     surfaceError(response);
+    cooldownUntil = Date.now() + requestCooldownMs();
     return;
   }
 
@@ -121,5 +132,8 @@ observeOTPFields(() => tryAutofill());
 // Reset the in-flight guard on bfcache restore so a stale pending
 // value from before the freeze does not pass the check after restore.
 addEventListener("pageshow", (e) => {
-  if (e.persisted) pending = null;
+  if (e.persisted) {
+    pending = null;
+    cooldownUntil = 0;
+  }
 });

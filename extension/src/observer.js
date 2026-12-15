@@ -1,20 +1,26 @@
 /**
  * Watch the document for late-rendered input fields via MutationObserver.
- * Calls `onFound()` synchronously when an added node is or contains a
- * non-hidden `<input>` element. The callback runs the real OTP detector.
+ * Debounces `onFound()` so rapid DOM mutations issue only a single scan.
  *
  * Returns a stop function that disconnects the observer.
  *
  * @param {() => void} onFound
+ * @param {number} [debounceMs]
  * @returns {() => void}
  */
-export function observeOTPFields(onFound) {
+export function observeOTPFields(onFound, debounceMs = 300) {
+  let timer = null;
+
   const observer = new MutationObserver((mutations) => {
     for (const m of mutations) {
       for (const node of m.addedNodes) {
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
         if (containsInput(node)) {
-          onFound();
+          if (timer !== null) clearTimeout(timer);
+          timer = setTimeout(() => {
+            timer = null;
+            onFound();
+          }, debounceMs);
           return;
         }
       }
@@ -23,7 +29,10 @@ export function observeOTPFields(onFound) {
 
   observer.observe(document.body, { childList: true, subtree: true });
 
-  return () => observer.disconnect();
+  return () => {
+    if (timer !== null) clearTimeout(timer);
+    observer.disconnect();
+  };
 }
 
 function containsInput(el) {
