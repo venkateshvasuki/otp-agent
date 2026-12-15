@@ -87,6 +87,65 @@ describe("detectOTPInputs", () => {
     });
   });
 
+  describe("token-boundary matching", () => {
+    it("detects true positive passcode", () => {
+      setBody('<input name="passcode" />');
+      expect(detectOTPInputs()).toHaveLength(1);
+    });
+
+    it("detects true positive 2fa in name", () => {
+      setBody('<input name="2fa_code" />');
+      expect(detectOTPInputs()).toHaveLength(1);
+    });
+
+    it("rejects false positive shipping (contains 'pin' but not as token)", () => {
+      setBody('<input name="shipping" />');
+      expect(detectOTPInputs()).toHaveLength(0);
+    });
+
+    it("rejects false positive typing", () => {
+      setBody('<input name="typing" />');
+      expect(detectOTPInputs()).toHaveLength(0);
+    });
+
+    it("rejects false positive spinning", () => {
+      setBody('<input name="spinning" />');
+      expect(detectOTPInputs()).toHaveLength(0);
+    });
+
+    it("detects a true token after an earlier embedded occurrence", () => {
+      setBody('<input placeholder="unpin your pin" />');
+      expect(detectOTPInputs()).toHaveLength(1);
+    });
+  });
+
+  describe("aria-labelledby special characters", () => {
+    it("does not throw and does not match with quote in id", () => {
+      setBody(
+        '<span id="lbl">hello</span><input aria-labelledby="id&quot;" />',
+      );
+      expect(() => detectOTPInputs()).not.toThrow();
+      expect(detectOTPInputs()).toHaveLength(0);
+    });
+
+    it("does not throw and does not match with backslash in id", () => {
+      setBody(
+        '<span id="extras">otp</span><input aria-labelledby="id\\x" />',
+      );
+      expect(() => detectOTPInputs()).not.toThrow();
+      expect(detectOTPInputs()).toHaveLength(0);
+    });
+
+    it("does not throw on whitespace-only aria-labelledby for element root", () => {
+      setBody(
+        '<div id="root"><span id="lbl">otp</span><input aria-labelledby=" " /></div>',
+      );
+      const root = document.getElementById("root");
+      expect(() => detectOTPInputs(root)).not.toThrow();
+      expect(detectOTPInputs(root)).toHaveLength(0);
+    });
+  });
+
   describe("non-detection of ordinary text inputs", () => {
     it("does not detect a standard text input", () => {
       setBody(

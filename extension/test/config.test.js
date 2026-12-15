@@ -4,6 +4,7 @@ import {
   nonOTPTypes,
   nativeTimeoutMs,
   waitSeconds,
+  requestCooldownMs,
   _resetConfig,
 } from "../src/config.js";
 
@@ -26,6 +27,10 @@ describe("config", () => {
 
     it("has the expected default wait", () => {
       expect(waitSeconds()).toBe(15);
+    });
+
+    it("has the expected default cooldown", () => {
+      expect(requestCooldownMs()).toBe(5_000);
     });
   });
 
@@ -54,15 +59,24 @@ describe("config", () => {
       expect(waitSeconds()).toBe(20);
     });
 
+    it("applies custom cooldown from host config", () => {
+      applyHostConfig({
+        request_cooldown_ms: 10_000,
+      });
+      expect(requestCooldownMs()).toBe(10_000);
+    });
+
     it("applies all config values at once", () => {
       applyHostConfig({
         non_otp_types: ["date"],
         native_timeout_ms: 10_000,
         wait_seconds: 25,
+        request_cooldown_ms: 8_000,
       });
       expect(nonOTPTypes().has("date")).toBe(true);
       expect(nativeTimeoutMs()).toBe(10_000);
       expect(waitSeconds()).toBe(25);
+      expect(requestCooldownMs()).toBe(8_000);
     });
   });
 
@@ -105,6 +119,13 @@ describe("config", () => {
       expect(waitSeconds()).toBe(15);
       applyHostConfig({ wait_seconds: -1 });
       expect(waitSeconds()).toBe(15);
+    });
+
+    it("ignores zero or negative cooldown", () => {
+      applyHostConfig({ request_cooldown_ms: 0 });
+      expect(requestCooldownMs()).toBe(5_000);
+      applyHostConfig({ request_cooldown_ms: -1 });
+      expect(requestCooldownMs()).toBe(5_000);
     });
   });
 });

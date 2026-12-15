@@ -17,12 +17,14 @@ const DEFAULTS = Object.freeze({
   // so that must stay above wait_seconds * 1000 plus collection margin.
   native_timeout_ms: 30_000,
   wait_seconds: 15,
+  request_cooldown_ms: 5_000,
 });
 
 /** Mutable config, seeded from built-in defaults. */
 let _non_otp_types = new Set(DEFAULTS.non_otp_types);
 let _native_timeout_ms = DEFAULTS.native_timeout_ms;
 let _wait_seconds = DEFAULTS.wait_seconds;
+let _request_cooldown_ms = DEFAULTS.request_cooldown_ms;
 
 /**
  * Apply config from the native host.
@@ -39,6 +41,9 @@ export function applyHostConfig(cfg) {
   }
   if (typeof cfg.wait_seconds === "number" && cfg.wait_seconds > 0) {
     _wait_seconds = cfg.wait_seconds;
+  }
+  if (typeof cfg.request_cooldown_ms === "number" && cfg.request_cooldown_ms > 0) {
+    _request_cooldown_ms = cfg.request_cooldown_ms;
   }
 }
 
@@ -57,9 +62,15 @@ export function waitSeconds() {
   return _wait_seconds;
 }
 
+/** Current request cooldown in ms. */
+export function requestCooldownMs() {
+  return _request_cooldown_ms;
+}
+
 /** Reset to built-in defaults (test-only). */
 export function _resetConfig() {
   _non_otp_types = new Set(DEFAULTS.non_otp_types);
   _native_timeout_ms = DEFAULTS.native_timeout_ms;
   _wait_seconds = DEFAULTS.wait_seconds;
+  _request_cooldown_ms = DEFAULTS.request_cooldown_ms;
 }
