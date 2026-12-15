@@ -23,15 +23,25 @@ use strum::{Display, EnumIter, EnumString, IntoStaticStr};
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum OtpError {
+    /// The request payload was missing fields or malformed.
     InvalidRequest,
+    /// The domain is present but not a valid DNS hostname.
     InvalidDomain,
+    /// The domain is valid but absent from the domain registry.
     DomainNotConfigured,
+    /// chat.db is missing, unreadable, or failed its safety checks.
     MessagesDbUnavailable,
+    /// The Mail store is missing or failed its safety checks.
     MailUnavailable,
+    /// The OS denied access to a source (TCC or file permissions).
     AccessDenied,
+    /// No message matched the domain and time window.
     NoMatchingOtp,
+    /// More than one distinct valid code matched; fail closed, never guess.
     AmbiguousOtp,
+    /// A matched code fell outside the max-age window.
     OtpExpired,
+    /// The retrieval deadline passed before a code was found.
     Timeout,
 }
 

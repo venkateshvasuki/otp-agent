@@ -123,12 +123,13 @@ impl MenubarApp {
     fn probe_and_write(&self) {
         let messages = status::probe_messages(&self.cfg.default_db_path);
         let mail = status::probe_mail(&self.cfg.default_mail_path);
+        let gmail = derive_gmail_state(&self.cfg.default_gmail_token_path);
         let now = current_epoch();
 
         let block = status::AccessBlock {
             messages,
             mail,
-            gmail: status::GmailState::NotConfigured,
+            gmail,
             probed_at: now,
         };
 
@@ -245,6 +246,21 @@ fn current_epoch() -> i64 {
         .as_secs() as i64
 }
 
+/// Gmail state from the configured token path: no network probe.
+fn derive_gmail_state(token_path: &str) -> status::GmailState {
+    let path = status::expand_path(token_path);
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return status::GmailState::NotConfigured;
+    };
+    if !meta.is_file() {
+        return status::GmailState::NotConfigured;
+    }
+    match std::fs::File::open(&path) {
+        Ok(_) => status::GmailState::Ok,
+        Err(_) => status::GmailState::Unavailable,
+    }
+}
+
 #[allow(clippy::expect_used)]
 fn make_dot_icon() -> Icon {
     let size: u32 = 16;
@@ -340,6 +356,51 @@ mod tests {
         );
         assert_eq!(gmail_label(&doc(None, Some(now - 31)), now, 30), "unknown");
         assert_eq!(gmail_label(&doc(None, None), now, 30), "not configured");
+    }
+
+    #[test]
+    fn derive_gmail_state_follows_token_file() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("menubar_gmail_state_{}_{}", std::process::id(), id));
+        std::fs::create_dir_all(&dir).unwrap();
+        struct Guard(std::path::PathBuf);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _guard = Guard(dir.clone());
+
+        let token = dir.join("gmail.token");
+        std::fs::write(&token, b"{}").unwrap();
+        // Absolute paths pass through expand_path unchanged.
+        assert_eq!(
+            derive_gmail_state(&token.to_string_lossy()),
+            status::GmailState::Ok
+        );
+
+        assert_eq!(
+            derive_gmail_state(&dir.join("missing.token").to_string_lossy()),
+            status::GmailState::NotConfigured
+        );
+
+        let unreadable = dir.join("unreadable.token");
+        std::fs::write(&unreadable, b"{}").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        // A root process bypasses the mode check; only assert when the
+        // open really fails.
+        if std::fs::File::open(&unreadable).is_err() {
+            assert_eq!(
+                derive_gmail_state(&unreadable.to_string_lossy()),
+                status::GmailState::Unavailable
+            );
+        }
     }
 
     #[test]

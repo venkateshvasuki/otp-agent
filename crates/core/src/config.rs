@@ -89,61 +89,92 @@ fn check_trusted_meta(
 }
 
 /// Fully resolved OTP agent configuration.
+///
+/// Every field has a committed default in `config.toml`; the user override
+/// file replaces fields it sets.  Behavior, keys and semantics are
+/// design-stable: only docs may change here without a design decision.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// Substrings that mark a message as likely to contain an OTP.
     #[serde(default)]
     pub otp_keywords: Vec<String>,
+    /// Substrings that disqualify a candidate line.
     #[serde(default)]
     pub non_otp_terms: Vec<String>,
+    /// 2FA context markers that disqualify a candidate line.
     #[serde(default)]
     pub non_otp_types: Vec<String>,
+    /// Currency symbols stripped before number extraction.
     #[serde(default)]
     pub currency_symbols: Vec<String>,
+    /// Currency codes stripped before number extraction.
     #[serde(default)]
     pub currency_codes: Vec<String>,
+    /// Bytes of context kept around a candidate line.
     #[serde(default)]
     pub context_window_bytes: usize,
+    /// Sender aliases too broad to match a domain alone.
     #[serde(default)]
     pub broad_aliases: Vec<String>,
+    /// Maximum chat.db rows read per query.
     #[serde(default)]
     pub messages_limit: i64,
+    /// Seconds-vs-nanoseconds magnitude threshold for timestamp repair.
     #[serde(default)]
     pub ns_threshold: i64,
+    /// Maximum Native Messaging frame size, in bytes.
     #[serde(default)]
     pub max_frame_size: u32,
+    /// Native Messaging read/write deadline, in milliseconds.
     #[serde(default = "default_native_timeout_ms")]
     pub native_timeout_ms: u64,
+    /// Upper bound on any retrieval's max age, in seconds.
     #[serde(default = "default_server_max_age_seconds")]
     pub server_max_age_seconds: u64,
+    /// Upper bound on any retrieval's wait window, in seconds.
     #[serde(default = "default_server_max_wait_seconds")]
     pub server_max_wait_seconds: u64,
+    /// Status-file age at which menu entries become "unknown", in seconds.
     #[serde(default = "default_status_stale_seconds")]
     pub status_stale_seconds: u64,
+    /// Menu-bar probe refresh interval, in seconds.
     #[serde(default = "default_menubar_refresh_secs")]
     pub menubar_refresh_secs: u64,
+    /// Gmail API request deadline, in seconds.
     #[serde(default = "default_gmail_timeout_secs")]
     pub gmail_timeout_secs: u64,
+    /// Maximum Gmail message body size accepted, in bytes.
     #[serde(default = "default_gmail_max_body_bytes")]
     pub gmail_max_body_bytes: u64,
+    /// Maximum `.emlx` message size accepted, in bytes.
     #[serde(default = "default_mail_max_message_bytes")]
     pub mail_max_message_bytes: u64,
+    /// Maximum user config file size accepted, in bytes.
     #[serde(default = "default_config_max_bytes")]
     pub config_max_bytes: u64,
+    /// Maximum domain registry file size accepted, in bytes.
     #[serde(default = "default_registry_max_bytes")]
     pub registry_max_bytes: u64,
+    /// Maximum Gmail OAuth token file size accepted, in bytes.
     #[serde(default = "default_gmail_token_max_bytes")]
     pub gmail_token_max_bytes: u64,
+    /// First retry backoff step, in seconds.
     #[serde(default = "default_retry_initial_backoff_secs")]
     pub retry_initial_backoff_secs: u64,
+    /// Default max message age when a request omits one, in seconds.
     #[serde(default = "default_default_max_age_seconds")]
     pub default_max_age_seconds: u64,
+    /// chat.db path used when a caller does not pass one.
     #[serde(default)]
     pub default_db_path: String,
+    /// Mail store root used when a caller does not pass one.
     #[serde(default)]
     pub default_mail_path: String,
+    /// Domain registry path used when a caller does not pass one.
     #[serde(default)]
     pub default_registry_path: String,
+    /// Gmail OAuth token path used when a caller does not pass one.
     #[serde(default)]
     pub default_gmail_token_path: String,
 }
@@ -334,7 +365,9 @@ fn merge(base: &mut Config, user: Config) {
 /// Errors that can occur while loading configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
+    /// A user-owned file could not be read (missing dir, permissions, size).
     Io(String),
+    /// A user-owned file was present but not valid TOML.
     Malformed(String),
 }
 
