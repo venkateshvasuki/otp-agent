@@ -45,6 +45,7 @@ fn map_trusted_error(e: TrustedFileError) -> OtpError {
 #[derive(Debug, Parser)]
 #[command(name = "otp-host", version, about = "Local-first OTP retrieval agent")]
 pub struct Cli {
+    /// The parsed subcommand.
     #[command(subcommand)]
     pub command: Command,
 }
@@ -61,6 +62,7 @@ pub enum Command {
 /// Arguments for the `registry` subcommand.
 #[derive(Debug, Args)]
 pub struct RegistryArgs {
+    /// The parsed registry sub-subcommand.
     #[command(subcommand)]
     pub action: RegistryAction,
 }
@@ -84,9 +86,13 @@ pub struct ValidateArgs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Display, EnumString)]
 #[strum(serialize_all = "lowercase")]
 pub enum SourceFilter {
+    /// Only the chat.db reader.
     Messages,
+    /// Only the Apple Mail reader.
     Mail,
+    /// Only the Gmail API reader.
     Gmail,
+    /// All three readers, merged by the engine.
     All,
 }
 

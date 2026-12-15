@@ -7,6 +7,7 @@
 //! rename so readers always observe a consistent snapshot
 //! (docs/decisions/menu-bar.md).
 
+use otp_core::types::Source;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -19,16 +20,22 @@ use strum::Display;
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum AccessState {
+    /// Probe succeeded; the source is readable.
     Ok,
+    /// The OS denied the probe (TCC or file permissions).
     Denied,
+    /// The source is missing or the probe failed for another reason.
     Unavailable,
 }
 
 /// Access-state snapshot written by the tray app on each probe.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AccessBlock {
+    /// Apple Messages (chat.db) probe result.
     pub messages: AccessState,
+    /// Apple Mail store probe result.
     pub mail: AccessState,
+    /// Gmail token/config derived state; no network probe.
     pub gmail: GmailState,
     /// Unix epoch second of the probe.
     pub probed_at: i64,
@@ -42,8 +49,11 @@ pub struct AccessBlock {
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum GmailState {
+    /// The configured token file exists and is readable.
     Ok,
+    /// The token file exists but could not be read.
     Unavailable,
+    /// No token file at the configured path.
     #[strum(serialize = "not configured")]
     NotConfigured,
 }
@@ -54,10 +64,13 @@ pub enum GmailState {
 /// the merge must preserve it or the next read-merge-write erases it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StatusDoc {
+    /// Tray-owned probe snapshot; `None` before the first probe.
     #[serde(default)]
     pub access: Option<AccessBlock>,
+    /// Unix epoch second of the host's last Native Messaging contact.
     #[serde(default)]
     pub host_last_seen_at: Option<i64>,
+    /// Metadata about the most recent retrieval, written by the host.
     #[serde(default)]
     pub last_retrieval: Option<RetrievalMeta>,
 }
@@ -65,10 +78,15 @@ pub struct StatusDoc {
 /// Per-retrieval metadata written by the host (future).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetrievalMeta {
+    /// Hostname the retrieval was for.
     pub domain: String,
-    pub source: String,
+    /// Delivery source the winning code came from.
+    pub source: Source,
+    /// Number of candidates the engine considered.
     pub candidate_count: usize,
+    /// True when exactly one valid code was found.
     pub ok: bool,
+    /// Unix epoch second of the retrieval.
     pub at: i64,
 }
 
@@ -247,7 +265,7 @@ mod tests {
             host_last_seen_at: Some(2),
             last_retrieval: Some(RetrievalMeta {
                 domain: "example.com".into(),
-                source: "mail".into(),
+                source: Source::Mail,
                 candidate_count: 3,
                 ok: true,
                 at: 2,
@@ -283,6 +301,41 @@ mod tests {
             assert!(!text.chars().all(|c| c.is_ascii_digit()));
             assert!(text.len() < 20);
         }
+    }
+
+    #[test]
+    fn retrieval_meta_source_roundtrips_snake_case() {
+        let cases: &[(Source, &str)] = &[
+            (Source::Imessage, "imessage"),
+            (Source::Sms, "sms"),
+            (Source::Mail, "mail"),
+            (Source::Gmail, "gmail"),
+        ];
+        for &(variant, wire) in cases {
+            let meta = RetrievalMeta {
+                domain: "example.com".into(),
+                source: variant,
+                candidate_count: 1,
+                ok: true,
+                at: 1,
+            };
+            let json = serde_json::to_string(&meta).unwrap();
+            let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(
+                parsed["source"],
+                serde_json::Value::String(wire.to_string()),
+                "wire form of {variant:?} must stay snake_case"
+            );
+            let back: RetrievalMeta = serde_json::from_value(parsed).unwrap();
+            assert_eq!(back.source, variant);
+        }
+    }
+
+    #[test]
+    fn retrieval_meta_rejects_unknown_source() {
+        let json =
+            r#"{"domain":"example.com","source":"pigeon","candidate_count":1,"ok":true,"at":1}"#;
+        assert!(serde_json::from_str::<RetrievalMeta>(json).is_err());
     }
 
     #[test]

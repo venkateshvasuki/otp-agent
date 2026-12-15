@@ -11,6 +11,7 @@ use strum::{Display, EnumString};
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum Action {
+    /// Retrieve the single OTP for the request's domain.
     GetOtp,
 }
 
@@ -22,17 +23,24 @@ pub enum Action {
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 pub enum Source {
+    /// Message delivered by the iMessage service (chat.db `service` = "iMessage").
     Imessage,
+    /// Message delivered by the SMS service (chat.db `service` = "SMS").
     Sms,
+    /// Message read from the local Apple Mail store.
     Mail,
+    /// Message read from the Gmail API using the configured OAuth token.
     Gmail,
 }
 
 /// A single OTP candidate extracted from a message.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Candidate {
+    /// The extracted code value; masked in `Debug` output.
     pub code: String,
+    /// Delivery source the message came from.
     pub source: Source,
+    /// Sender identifier (phone number or email address).
     pub sender: String,
     /// Unix epoch seconds.
     pub received_at: i64,
@@ -52,10 +60,13 @@ impl std::fmt::Debug for Candidate {
 /// A raw message read from a source, before OTP extraction.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RawMessage {
+    /// Delivery source the message came from.
     pub source: Source,
+    /// Sender identifier (phone number or email address).
     pub sender: String,
     /// Unix epoch seconds.
     pub received_at: i64,
+    /// Full message body; masked in `Debug` output.
     pub body: String,
 }
 
@@ -73,7 +84,9 @@ impl std::fmt::Debug for RawMessage {
 /// Time constraints for OTP retrieval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeWindow {
+    /// Oldest message age accepted, in seconds.
     pub max_age_seconds: u64,
+    /// How long to wait for a new message, in seconds.
     pub wait_seconds: u64,
 }
 
@@ -84,10 +97,14 @@ pub struct TimeWindow {
 /// `default_max_age_seconds` at the engine/host boundary.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OtpRequest {
+    /// The requested action; only `Action::GetOtp` exists today.
     pub action: Action,
+    /// Hostname to match against the domain registry.
     pub domain: String,
+    /// Requested max message age, in seconds; `None` falls back to config.
     #[serde(default)]
     pub max_age_seconds: Option<u64>,
+    /// How long to wait for a new message, in seconds.
     #[serde(default)]
     pub wait_seconds: u64,
 }
@@ -103,13 +120,17 @@ impl OtpRequest {
 /// The outcome of an OTP retrieval — success or a structured error.
 #[derive(Clone, Serialize)]
 pub struct RetrievalOutcome {
+    /// True when exactly one valid code was found.
     pub ok: bool,
+    /// The code on success; masked in `Debug` output.
     pub code: Option<String>,
+    /// The source the winning code came from.
     pub source: Option<Source>,
     /// Typed error reason; `None` on success. `message` stays the human
     /// string; callers discriminate on this field, never on `message`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<OtpError>,
+    /// Human-readable catalog message.
     pub message: String,
 }
 

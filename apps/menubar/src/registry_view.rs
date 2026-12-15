@@ -8,7 +8,9 @@ use otp_core::registry::DomainRegistry;
 /// One domain entry: hostname and its configured aliases.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DomainEntry {
+    /// The registry key: a valid DNS hostname.
     pub hostname: String,
+    /// Alias strings configured for the hostname, as the user wrote them.
     pub aliases: Vec<String>,
 }
 

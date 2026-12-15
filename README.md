@@ -50,9 +50,10 @@ The tray app probes source access on each refresh tick and writes its probe resu
 (future). The app derives agent running/stopped and Chrome connection state from
 `host_last_seen_at` freshness.
 
-Gmail status always shows "not configured" until the Gmail reader (VAS-73) lands; the
-`ok`/`unavailable` states are reserved for config and token presence, never a network
-probe.
+Gmail status is derived from the configured token path (`default_gmail_token_path`)
+on every probe: `ok` when the token file exists and is readable, `unavailable` when
+it exists but cannot be read, `not configured` when it is absent. The derivation is
+config/file presence only — never a network probe.
 
 The configured domain aliases are listed at the bottom of the menu, read from the
 registry file (`~/.config/otp-agent/domains.toml` by default) on every refresh tick.
