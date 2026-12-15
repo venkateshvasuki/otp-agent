@@ -183,7 +183,7 @@ fn is_date_pattern(text: &str, start: usize, end: usize) -> bool {
         return true;
     }
 
-    if end < b.len() && (b[end] == b'/' || b[end] == b'-') && b[end + 1].is_ascii_digit() {
+    if end + 1 < b.len() && (b[end] == b'/' || b[end] == b'-') && b[end + 1].is_ascii_digit() {
         return true;
     }
 
