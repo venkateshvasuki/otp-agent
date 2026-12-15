@@ -113,3 +113,8 @@ default_mail_path = "~/Library/Mail"
 default_registry_path = "~/.config/otp-agent/domains.toml"
 
 default_gmail_token_path = "~/.config/otp-agent/gmail.token"
+
+# Extension-facing wait window in seconds (capped by native_timeout_ms / 1000).
+extension_wait_seconds = 15
+
+default_status_path = "~/.config/otp-agent/status.json"

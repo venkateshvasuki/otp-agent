@@ -13,10 +13,40 @@ use otp_core::engine::{self, SourceReader};
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
 use otp_core::types::{Action, OtpRequest, RetrievalOutcome};
+use otp_readers::gmail::GmailReader;
 use otp_readers::mail::MailReader;
 use otp_readers::messages::MessagesReader;
 
 use crate::protocol;
+
+#[derive(serde::Serialize)]
+struct ExtensionConfig {
+    non_otp_types: Vec<String>,
+    native_timeout_ms: u64,
+    wait_seconds: u64,
+}
+
+#[derive(serde::Serialize)]
+struct NativeResponse {
+    #[serde(flatten)]
+    outcome: RetrievalOutcome,
+    config: ExtensionConfig,
+}
+
+fn extension_config(cfg: &Config) -> ExtensionConfig {
+    ExtensionConfig {
+        non_otp_types: cfg.non_otp_types.clone(),
+        native_timeout_ms: cfg.native_timeout_ms,
+        wait_seconds: cfg.extension_wait_seconds.min(cfg.native_timeout_ms / 1000),
+    }
+}
+
+fn native_response(outcome: RetrievalOutcome, cfg: &Config) -> NativeResponse {
+    NativeResponse {
+        outcome,
+        config: extension_config(cfg),
+    }
+}
 
 /// Runs the Native Messaging stdio loop (blocking).
 pub fn run_native_loop() {
@@ -40,7 +70,8 @@ pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
             Ok(None) => break,
             Err(_) => {
                 eprintln!("native host: protocol read error, sending invalid_request");
-                let resp = RetrievalOutcome::failure(OtpError::InvalidRequest);
+                let resp =
+                    native_response(RetrievalOutcome::failure(OtpError::InvalidRequest), cfg);
                 if let Ok(json) = serde_json::to_string(&resp) {
                     let _ = protocol::write_frame(writer, &json, cfg.max_frame_size);
                 }
@@ -48,10 +79,14 @@ pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
             }
         };
 
-        let resp = handle_request(&frame, cfg);
+        let outcome = handle_request(&frame, cfg);
+        let resp = native_response(outcome, cfg);
         let json = serde_json::to_string(&resp).unwrap_or_else(|_| {
-            serde_json::to_string(&RetrievalOutcome::failure(OtpError::InvalidRequest))
-                .unwrap_or_default()
+            serde_json::to_string(&native_response(
+                RetrievalOutcome::failure(OtpError::InvalidRequest),
+                cfg,
+            ))
+            .unwrap_or_default()
         });
 
         if protocol::write_frame(writer, &json, cfg.max_frame_size).is_err() {
@@ -73,7 +108,11 @@ fn handle_request(payload: &str, cfg: &Config) -> RetrievalOutcome {
     };
 
     match req.action {
-        Action::GetOtp => execute_get_otp(&req, cfg),
+        Action::GetOtp => {
+            let outcome = execute_get_otp(&req, cfg);
+            crate::status::record_retrieval(&cfg.default_status_path, &req.domain, &outcome);
+            outcome
+        }
     }
 }
 
@@ -169,7 +208,7 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
 /// True when the outcome says the sources themselves were unavailable.
 ///
 /// The `MailUnavailable`/`AccessDenied` arms are defensive: the native path
-/// always passes two readers, whose all-fail collapses to
+/// always passes multiple readers, whose all-fail collapses to
 /// `messages_db_unavailable`; a future single-reader path would surface
 /// these directly.
 fn sources_down(outcome: &RetrievalOutcome) -> bool {
@@ -190,9 +229,11 @@ fn is_retryable(outcome: &RetrievalOutcome) -> bool {
 fn build_readers(cfg: &Config) -> Vec<Box<dyn SourceReader>> {
     let db_path = expand_path(&cfg.default_db_path);
     let mail_path = expand_path(&cfg.default_mail_path);
+    let token_path = expand_path(&cfg.default_gmail_token_path);
     vec![
         Box::new(MessagesReader::new(db_path, cfg.clone())) as Box<dyn SourceReader>,
         Box::new(MailReader::new(mail_path, cfg.mail_max_message_bytes)) as Box<dyn SourceReader>,
+        Box::new(GmailReader::new(token_path, cfg.clone())) as Box<dyn SourceReader>,
     ]
 }
 

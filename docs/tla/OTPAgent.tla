@@ -27,8 +27,9 @@ CONSTANTS
     \* Domains.
     Domains
 
+\* Sources are symmetric; the cfg uses two slots to keep TLC finite.
+\* Gmail is a third symmetric source and does not change the invariants.
 ASSUME Sources /= {}
-ASSUME Cardinality(Sources) = 2
 
 (***************************************************************************)
 (* Variables.                                                              *)

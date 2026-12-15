@@ -107,6 +107,7 @@ fn timeout_config(mail_path: &str) -> Config {
         )
         .to_string(),
         default_mail_path: mail_path.to_string(),
+        default_status_path: format!("{mail_path}/status.json"),
         server_max_wait_seconds: 3,
         ..Config::default()
     }

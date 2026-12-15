@@ -216,6 +216,19 @@ fn unknown_domain_returns_domain_not_configured() {
     assert_eq!(parsed["message"], "domain_not_configured");
 }
 
+fn temp_status_path() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir()
+        .join(format!(
+            "otp_host_status_{}_{}.json",
+            std::process::id(),
+            id
+        ))
+        .to_string_lossy()
+        .to_string()
+}
+
 /// Build a Config that points source paths at synthetic fixtures.
 fn fixture_config() -> Config {
     Config {
@@ -227,6 +240,7 @@ fn fixture_config() -> Config {
         )
         .to_string(),
         default_mail_path: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/emlx").to_string(),
+        default_status_path: temp_status_path(),
         ..Config::default()
     }
 }
@@ -267,6 +281,16 @@ fn known_domain_returns_otp_code() {
     assert_eq!(code.len(), 6);
     assert!(code.chars().all(|c| c.is_ascii_digit()));
     assert!(parsed["source"].is_string());
+    assert!(parsed["config"]["non_otp_types"].is_array());
+    assert_eq!(parsed["config"]["native_timeout_ms"], 30_000);
+    assert!(parsed["config"]["wait_seconds"].as_u64().unwrap() <= 30);
+    let status: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&cfg.default_status_path).expect("status file"))
+            .expect("status json");
+    assert!(status["host_last_seen_at"].is_i64());
+    assert_eq!(status["last_retrieval"]["domain"], "accounts.example.com");
+    assert!(status["last_retrieval"]["source"].is_string());
+    assert_eq!(status["last_retrieval"]["ok"], true);
 }
 
 #[test]
