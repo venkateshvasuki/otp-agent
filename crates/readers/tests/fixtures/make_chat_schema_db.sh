@@ -3,6 +3,11 @@
 # with an attributedBody column and mixed second/nanosecond date values.
 # Inputs in this directory must not change; this script only overwrites its
 # own chat_schema.db output.
+#
+# The fixture bakes generation-time dates into rows. Rows that encode an
+# age relative to "now" expire ~365 days after generation: the window-
+# cut-off tests start failing when the recent rows fall outside the
+# 365-day window. Regenerate before that.
 set -euo pipefail
 
 dir="$(cd "$(dirname "$0")" && pwd)"

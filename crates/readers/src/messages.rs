@@ -37,8 +37,9 @@ impl SourceReader for MessagesReader {
 /// Opens the database with `SQLITE_OPEN_READ_ONLY`. Probes the `message`
 /// schema for an `attributedBody` column and decodes it when `text` is
 /// NULL. Old databases store `date` in Apple-epoch seconds, newer ones in
-/// nanoseconds, so SQL pre-filters on both cutoffs and the exact window
-/// check runs per row through `apple_epoch_to_utc`.
+/// nanoseconds. SQL bounds on the seconds-scale cutoff only; nanosecond
+/// rows pass through eagerly and the exact window check runs per row
+/// through `apple_epoch_to_utc`.
 pub fn query_messages(
     db_path: &str,
     max_age_seconds: u64,
@@ -60,7 +61,7 @@ pub fn query_messages(
     let now = Utc::now();
     let cutoff_unix = now.timestamp() - max_age_seconds as i64;
     let cutoff_apple = cutoff_unix - normalize::APPLE_EPOCH_SECONDS;
-    let cutoff_apple_ns = cutoff_apple * 1_000_000_000;
+    let cutoff_apple_ns = cutoff_apple * normalize::NANOS_PER_SECOND;
 
     let query = if has_attributed_body {
         MESSAGES_SQL_WITH_BODY
@@ -144,7 +145,7 @@ fn table_has_column(
 
 fn row_to_message(
     text: Option<String>,
-    attributed_body: Option<Vec<u8>>,
+    body_blob: Option<Vec<u8>>,
     service: Option<String>,
     date: i64,
     sender_raw: Option<String>,
@@ -158,7 +159,7 @@ fn row_to_message(
     }
     let body = match text {
         Some(t) => t,
-        None => attributed_body::decode_attributed_body(attributed_body.as_deref()?)?,
+        None => attributed_body::decode_attributed_body(body_blob.as_deref()?)?,
     };
     // chat.db's service value is raw data; anything that does not name a
     // known source defaults to iMessage.
