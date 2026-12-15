@@ -47,16 +47,19 @@ function isOTPInput(input, root) {
 
 function keywordMatch(str) {
   return OTP_KEYWORDS.some((kw) => {
-    const idx = str.indexOf(kw);
-    if (idx === -1) return false;
-
-    const before = idx === 0 || !isWordChar(str[idx - 1]);
-    const after = idx + kw.length === str.length || !isWordChar(str[idx + kw.length]);
-    return before && after;
+    let idx = str.indexOf(kw);
+    while (idx !== -1) {
+      const before = idx === 0 || !isLetter(str[idx - 1]);
+      const after = idx + kw.length === str.length || !isLetter(str[idx + kw.length]);
+      if (before && after) return true;
+      idx = str.indexOf(kw, idx + 1);
+    }
+    return false;
   });
 }
 
-function isWordChar(ch) {
+// Digits and underscores count as token boundaries.
+function isLetter(ch) {
   return ch >= "a" && ch <= "z";
 }
 
@@ -72,7 +75,7 @@ function hasOTPLabel(input, root) {
 
   const labelledBy = input.getAttribute("aria-labelledby");
   if (labelledBy) {
-    for (const refId of labelledBy.split(/\s+/)) {
+    for (const refId of labelledBy.split(/\s+/).filter(Boolean)) {
       const el = resolveById(root, refId);
       if (el && keywordMatch(el.textContent.toLowerCase())) return true;
     }
@@ -82,6 +85,7 @@ function hasOTPLabel(input, root) {
 }
 
 function resolveById(root, id) {
+  if (!id) return null;
   if (root.getElementById) {
     return root.getElementById(id);
   }

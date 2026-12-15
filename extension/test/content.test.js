@@ -346,6 +346,35 @@ describe("tryAutofill split-OTP path", () => {
     expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 
+  it("suppresses a split request during cooldown after failure", async () => {
+    vi.useFakeTimers();
+    try {
+      chrome.runtime.sendMessage.mockResolvedValue({ ok: false, error: "no_matching_otp" });
+      const boxes = setSplitBody();
+
+      await tryAutofill();
+      expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
+
+      await tryAutofill();
+      expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(6_000);
+
+      let resolve2;
+      chrome.runtime.sendMessage.mockImplementation(
+        () => new Promise((r) => { resolve2 = r; }),
+      );
+      const p = tryAutofill();
+      resolve2({ ok: true, code: "123456" });
+      await p;
+
+      expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(2);
+      expect(boxes[0].value).toBe("1");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("aborts a split fill when code length mismatches boxes (fail-closed)", async () => {
     let resolve1;
     chrome.runtime.sendMessage.mockImplementation(

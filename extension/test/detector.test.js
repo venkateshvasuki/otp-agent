@@ -112,6 +112,11 @@ describe("detectOTPInputs", () => {
       setBody('<input name="spinning" />');
       expect(detectOTPInputs()).toHaveLength(0);
     });
+
+    it("detects a true token after an earlier embedded occurrence", () => {
+      setBody('<input placeholder="unpin your pin" />');
+      expect(detectOTPInputs()).toHaveLength(1);
+    });
   });
 
   describe("aria-labelledby special characters", () => {
@@ -129,6 +134,15 @@ describe("detectOTPInputs", () => {
       );
       expect(() => detectOTPInputs()).not.toThrow();
       expect(detectOTPInputs()).toHaveLength(0);
+    });
+
+    it("does not throw on whitespace-only aria-labelledby for element root", () => {
+      setBody(
+        '<div id="root"><span id="lbl">otp</span><input aria-labelledby=" " /></div>',
+      );
+      const root = document.getElementById("root");
+      expect(() => detectOTPInputs(root)).not.toThrow();
+      expect(detectOTPInputs(root)).toHaveLength(0);
     });
   });
 
