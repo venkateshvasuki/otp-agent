@@ -7,7 +7,8 @@
 # 1. The key is a hostname (normalized: lowercase, no port, no trailing dot).
 # 2. The value is an array of alias strings. At least one alias is required.
 # 3. Email senders: the From domain must equal an alias or be a subdomain of one.
-# 4. SMS senders: the sender ID must case-insensitively contain an alias.
+# 4. SMS senders: the sender ID is matched by whole-word token containment
+#    (alphanumeric boundaries, case-insensitive).
 # 5. An explicit domain-to-sender association is required when the sender
 #    does not itself contain the website domain.
 # 6. Broad words such as "code", "login", "verify", "otp", "password",

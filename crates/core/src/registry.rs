@@ -197,6 +197,31 @@ fn load_entry(
     Ok(normalized_aliases)
 }
 
+/// Whole-word match: `needle` appears in `haystack` surrounded by
+/// non-alphanumeric boundaries (or at start/end of `haystack`).
+/// Both are already lowercased.
+fn whole_word_match(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(pos) = haystack[start..].find(needle) {
+        let abs_pos = start + pos;
+        let end = abs_pos + needle.len();
+
+        let left_boundary =
+            abs_pos == 0 || !haystack.as_bytes()[abs_pos - 1].is_ascii_alphanumeric();
+        let right_boundary =
+            end == haystack.len() || !haystack.as_bytes()[end].is_ascii_alphanumeric();
+
+        if left_boundary && right_boundary {
+            return true;
+        }
+        start = abs_pos + 1;
+    }
+    false
+}
+
 /// A user-editable mapping from website hostnames to sender aliases.
 #[derive(Debug, Clone, Default)]
 pub struct DomainRegistry {
@@ -259,25 +284,24 @@ impl DomainRegistry {
     /// SMS sender ID (e.g. `"Example Security"`).  When `sender` contains `@`,
     /// the domain is extracted, normalized (case, port, trailing dot), and
     /// matched only by exact equality or dot-boundary subdomain of the alias.
-    /// For non-email senders the match is case-insensitive containment.
+    /// For non-email senders the match is whole-word on alphanumeric
+    /// boundaries (case-insensitive).
     ///
-    /// Aliases are compared case-insensitively; callers may pass mixed-case
-    /// aliases and they will still match correctly.
+    /// Aliases are assumed already lowercased (as stored by `load_entry`).
     pub fn alias_matches(sender: &str, aliases: &[String]) -> bool {
         let sender_lower = sender.to_lowercase();
 
         if let Some(domain) = extract_email_domain(&sender_lower) {
             let normalized = normalize_host(domain);
             for alias in aliases {
-                let a_lower = alias.to_lowercase();
-                if normalized == a_lower {
+                if normalized == *alias {
                     return true;
                 }
                 // dot-boundary subdomain: "mail.example.com" ends with ".example.com"
                 // Only dot-bearing aliases match via suffix to avoid a
                 // dotless alias like "com" becoming a TLD wildcard.
-                if a_lower.contains('.') {
-                    if let Some(rest) = normalized.strip_suffix(&a_lower) {
+                if alias.contains('.') {
+                    if let Some(rest) = normalized.strip_suffix(alias.as_str()) {
                         if rest.ends_with('.') {
                             return true;
                         }
@@ -287,9 +311,9 @@ impl DomainRegistry {
             return false;
         }
 
-        // Non-email sender: containment
+        // Non-email sender: whole-word match on alphanumeric boundaries
         for alias in aliases {
-            if sender_lower.contains(&alias.to_lowercase()) {
+            if whole_word_match(&sender_lower, alias) {
                 return true;
             }
         }
