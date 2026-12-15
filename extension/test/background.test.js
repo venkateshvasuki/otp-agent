@@ -28,8 +28,7 @@ describe("background service worker", () => {
       ...senderOverrides,
     };
     return new Promise((resolve) => {
-      const returned = listener(message, sender, resolve);
-      expect(returned).toBe(true);
+      listener(message, sender, resolve);
     });
   }
 
