@@ -21,6 +21,13 @@ fn mail_store_path() -> String {
     concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/emlx").to_owned()
 }
 
+fn test_cfg() -> Config {
+    Config {
+        server_max_age_seconds: 365 * 86400,
+        ..Config::default()
+    }
+}
+
 fn get_args(domain: &str) -> GetArgs {
     GetArgs {
         domain: domain.to_string(),
@@ -37,7 +44,7 @@ fn get_args(domain: &str) -> GetArgs {
 #[test]
 fn get_valid_domain_returns_success_json() {
     let args = get_args("accounts.example.com");
-    let cfg = Config::default();
+    let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
     assert!(
@@ -68,7 +75,7 @@ fn get_valid_domain_returns_success_json() {
 #[test]
 fn get_unknown_domain_returns_error_json() {
     let args = get_args("unknown.example.com");
-    let cfg = Config::default();
+    let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
     assert!(!outcome.ok);
@@ -89,9 +96,56 @@ fn get_gmail_source_without_token_returns_access_denied() {
     let mut args = get_args("accounts.example.com");
     args.source = SourceFilter::Gmail;
     args.gmail_token = Some("/nonexistent/gmail-token".to_string());
-    let cfg = Config::default();
+    let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
+    assert!(!outcome.ok);
+    assert_eq!(outcome.message, "access_denied");
+}
+
+#[test]
+fn get_invalid_domain_returns_invalid_domain() {
+    for bad in [
+        "",
+        "   ",
+        "https://example.com",
+        "example.com/path",
+        "exa mple.com",
+    ] {
+        let args = get_args(bad);
+        let outcome = execute_get(&args, &test_cfg());
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "invalid_domain", "domain={bad:?}");
+    }
+}
+
+#[test]
+fn cli_max_age_is_capped_at_server_cap() {
+    let args = get_args("accounts.example.com");
+    let capped = Config {
+        server_max_age_seconds: 1,
+        ..Config::default()
+    };
+    let outcome = execute_get(&args, &capped);
+    assert!(!outcome.ok);
+    assert_eq!(outcome.message, "no_matching_otp");
+}
+
+#[test]
+fn world_writable_registry_is_rejected() {
+    use std::os::unix::fs::PermissionsExt;
+    let path =
+        std::env::temp_dir().join(format!("otp_writable_registry_{}.toml", std::process::id()));
+    std::fs::write(
+        &path,
+        "[domains]\n\"accounts.example.com\" = [\"Example Inc\"]\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let mut args = get_args("accounts.example.com");
+    args.registry = Some(path.to_string_lossy().to_string());
+    let outcome = execute_get(&args, &test_cfg());
+    let _ = std::fs::remove_file(&path);
     assert!(!outcome.ok);
     assert_eq!(outcome.message, "access_denied");
 }
@@ -100,7 +154,7 @@ fn get_gmail_source_without_token_returns_access_denied() {
 fn get_missing_registry_returns_invalid_request() {
     let mut args = get_args("accounts.example.com");
     args.registry = Some("/nonexistent/path/registry.toml".to_string());
-    let cfg = Config::default();
+    let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
     assert!(!outcome.ok);
@@ -112,7 +166,7 @@ fn get_malformed_registry_returns_invalid_request() {
     let mut args = get_args("accounts.example.com");
     // Point to something that exists but is not valid TOML — the chat.db fixture file.
     args.registry = Some(messages_db_path());
-    let cfg = Config::default();
+    let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
     assert!(!outcome.ok);
@@ -123,7 +177,7 @@ fn get_malformed_registry_returns_invalid_request() {
 fn debug_flag_masks_code() {
     let mut args = get_args("accounts.example.com");
     args.debug = true;
-    let cfg = Config::default();
+    let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
     assert!(outcome.ok);
 
@@ -135,7 +189,7 @@ fn debug_flag_masks_code() {
 #[test]
 fn outcome_json_never_includes_message_body() {
     let args = get_args("accounts.example.com");
-    let cfg = Config::default();
+    let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
     let json = serde_json::to_string(&outcome).unwrap();
@@ -156,7 +210,7 @@ fn get_source_all_fails_closed_when_sources_disagree() {
     let mut args = get_args("accounts.example.com");
     args.source = SourceFilter::All;
     args.mail_path = Some(mail_store_path());
-    let cfg = Config::default();
+    let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
     // Both sources return different codes → ambiguous_otp (fail closed)
@@ -172,7 +226,7 @@ fn get_source_mail_returns_success() {
     args.source = SourceFilter::Mail;
     args.mail_path = Some(mail_store_path());
     args.db_path = None;
-    let cfg = Config::default();
+    let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
     assert!(outcome.ok, "expected ok, got message={}", outcome.message);
@@ -188,7 +242,7 @@ fn get_source_mail_nonexistent_store_returns_error() {
     args.source = SourceFilter::Mail;
     args.mail_path = Some("/nonexistent/mail/store".to_string());
     args.db_path = None;
-    let cfg = Config::default();
+    let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
     assert!(!outcome.ok);
@@ -202,7 +256,7 @@ fn get_source_all_mail_unavailable_messages_succeeds() {
     let mut args = get_args("accounts.example.com");
     args.source = SourceFilter::All;
     args.mail_path = Some("/nonexistent/mail/store".to_string());
-    let cfg = Config::default();
+    let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
     assert!(outcome.ok, "messages should succeed even if mail is down");
@@ -217,7 +271,7 @@ fn get_source_all_both_unavailable_returns_fail_closed() {
     args.source = SourceFilter::All;
     args.db_path = Some("/nonexistent/chat.db".to_string());
     args.mail_path = Some("/nonexistent/mail/store".to_string());
-    let cfg = Config::default();
+    let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
     assert!(!outcome.ok);

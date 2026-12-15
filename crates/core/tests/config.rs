@@ -1,4 +1,5 @@
 use otp_core::config::{Config, ConfigError};
+use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn committed_defaults_load() {
@@ -53,6 +54,39 @@ default_gmail_token_path = "/tmp/custom-gmail-token"
     assert_eq!(cfg.mail_max_message_bytes, 5242880);
     assert_eq!(cfg.default_gmail_token_path, "/tmp/custom-gmail-token");
 
+    let _ = std::fs::remove_dir_all(&fake_home);
+}
+
+#[test]
+fn group_world_writable_config_is_rejected() {
+    let fake_home = std::env::temp_dir().join("otp-test-writable");
+    let _ = std::fs::remove_dir_all(&fake_home);
+    let user_config = fake_home.join(".config/otp-agent/config.toml");
+    std::fs::create_dir_all(user_config.parent().unwrap()).unwrap();
+    std::fs::write(&user_config, "messages_limit = 77\n").unwrap();
+
+    std::fs::set_permissions(&user_config, std::fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(Config::load_with_home(&fake_home.to_string_lossy()).is_err());
+
+    std::fs::set_permissions(&user_config, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        Config::load_with_home(&fake_home.to_string_lossy())
+            .unwrap()
+            .messages_limit,
+        77
+    );
+    let _ = std::fs::remove_dir_all(&fake_home);
+}
+
+#[test]
+fn oversized_config_is_rejected() {
+    let fake_home = std::env::temp_dir().join("otp-test-oversized");
+    let _ = std::fs::remove_dir_all(&fake_home);
+    let user_config = fake_home.join(".config/otp-agent/config.toml");
+    std::fs::create_dir_all(user_config.parent().unwrap()).unwrap();
+    let big = "#".repeat(Config::default().config_max_bytes as usize + 1);
+    std::fs::write(&user_config, big).unwrap();
+    assert!(Config::load_with_home(&fake_home.to_string_lossy()).is_err());
     let _ = std::fs::remove_dir_all(&fake_home);
 }
 

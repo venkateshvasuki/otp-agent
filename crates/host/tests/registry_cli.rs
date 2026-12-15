@@ -40,6 +40,21 @@ fn validate_valid_registry() {
 // -- missing file ----------------------------------------------------------
 
 #[test]
+fn validate_world_writable_registry_reports_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = std::env::temp_dir().join(format!("otp_test_writable_{}.toml", std::process::id()));
+    std::fs::write(&tmp, "[domains]\n\"x.com\" = [\"Example\"]\n").unwrap();
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let args = ValidateArgs {
+        path: tmp.to_string_lossy().to_string(),
+    };
+    let result = execute_validate(&args, &cfg());
+    let _ = std::fs::remove_file(&tmp);
+    assert!(result.is_err());
+    assert!(result.unwrap_err().contains("cannot read"));
+}
+
+#[test]
 fn validate_missing_file_reports_error() {
     let args = ValidateArgs {
         path: "/nonexistent/domains.toml".to_string(),

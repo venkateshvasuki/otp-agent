@@ -7,10 +7,7 @@
 //! The requested scope is `https://www.googleapis.com/auth/gmail.readonly`.
 //! No token is ever written by the agent.
 
-use std::fs;
-use std::io::Read;
-
-use otp_core::config::Config;
+use otp_core::config::{read_trusted_file, Config};
 use otp_core::engine::SourceReader;
 use otp_core::error::OtpError;
 use otp_core::types::{RawMessage, Source, TimeWindow};
@@ -133,11 +130,8 @@ impl SourceReader for GmailReader {
 
 // ── Query pipeline ─────────────────────────────────────────────────
 
-fn read_token(path: &str) -> Result<String, OtpError> {
-    let mut f = fs::File::open(path).map_err(|_| OtpError::AccessDenied)?;
-    let mut token = String::new();
-    f.read_to_string(&mut token)
-        .map_err(|_| OtpError::AccessDenied)?;
+fn read_token(path: &str, max_bytes: u64) -> Result<String, OtpError> {
+    let token = read_trusted_file(path, max_bytes).map_err(|_| OtpError::AccessDenied)?;
     let token = token.trim().to_string();
     if token.is_empty() {
         return Err(OtpError::AccessDenied);
@@ -151,7 +145,7 @@ fn query_gmail(
     cfg: &Config,
     transport: &dyn GmailTransport,
 ) -> Result<Vec<RawMessage>, OtpError> {
-    let token = read_token(token_path)?;
+    let token = read_token(token_path, cfg.gmail_token_max_bytes)?;
 
     let cutoff = chrono::Utc::now().timestamp() - max_age_seconds as i64;
 

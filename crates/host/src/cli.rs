@@ -4,7 +4,7 @@
 //! Supports `otp-host get --domain <HOST> --source messages|mail|gmail|all`.
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use otp_core::config::Config;
+use otp_core::config::{read_trusted_file, Config, TrustedFileError};
 use otp_core::engine::{self, SourceReader};
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
@@ -12,8 +12,34 @@ use otp_core::types::{Action, OtpRequest, RetrievalOutcome};
 use otp_readers::gmail::GmailReader;
 use otp_readers::mail::MailReader;
 use otp_readers::messages::MessagesReader;
-use std::io;
 use strum::{Display, EnumString};
+
+/// True when `domain` looks like a DNS hostname (no scheme, path or whitespace).
+pub(crate) fn valid_domain(domain: &str) -> bool {
+    if domain.is_empty() || domain.len() > 253 {
+        return false;
+    }
+    let trimmed = domain.strip_suffix('.').unwrap_or(domain);
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.chars().all(|c| c.is_alphanumeric() || c == '-')
+    })
+}
+
+fn map_trusted_error(e: TrustedFileError) -> OtpError {
+    match e {
+        TrustedFileError::PermissionDenied | TrustedFileError::Unsafe => OtpError::AccessDenied,
+        TrustedFileError::NotFound | TrustedFileError::TooLarge | TrustedFileError::Io(_) => {
+            OtpError::InvalidRequest
+        }
+    }
+}
 
 /// CLI entry point for `otp-host`.
 #[derive(Debug, Parser)]
@@ -104,6 +130,10 @@ pub struct GetArgs {
 
 /// Execute the `get` command: load registry, query sources, merge, run engine.
 pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
+    if !valid_domain(&args.domain) {
+        return RetrievalOutcome::failure(OtpError::InvalidDomain);
+    }
+
     let registry_path = expand_path(
         args.registry
             .as_deref()
@@ -145,10 +175,14 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         }
     };
 
+    let max_age = args
+        .max_age_seconds
+        .unwrap_or(cfg.default_max_age_seconds)
+        .min(cfg.server_max_age_seconds);
     let req = OtpRequest {
         action: Action::GetOtp,
         domain: args.domain.clone(),
-        max_age_seconds: args.max_age_seconds,
+        max_age_seconds: Some(max_age),
         wait_seconds: 0,
     };
     // An omitted window is resolved by the engine from config.
@@ -159,10 +193,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
 
 /// Read and parse the registry file, mapping IO errors to catalog strings.
 fn load_registry_file(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpError> {
-    let toml_str = std::fs::read_to_string(path).map_err(|e| match e.kind() {
-        io::ErrorKind::PermissionDenied => OtpError::AccessDenied,
-        _ => OtpError::InvalidRequest,
-    })?;
+    let toml_str = read_trusted_file(path, cfg.registry_max_bytes).map_err(map_trusted_error)?;
 
     DomainRegistry::load(&toml_str, cfg).map_err(|_| OtpError::InvalidRequest)
 }
@@ -172,8 +203,8 @@ fn load_registry_file(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpErr
 pub fn execute_validate(args: &ValidateArgs, cfg: &Config) -> Result<(), String> {
     let path = expand_path(&args.path);
 
-    let toml_str =
-        std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path))?;
+    let toml_str = read_trusted_file(&path, cfg.registry_max_bytes)
+        .map_err(|e| format!("cannot read {}: {e}", path))?;
 
     match DomainRegistry::load(&toml_str, cfg) {
         Ok(reg) => {
