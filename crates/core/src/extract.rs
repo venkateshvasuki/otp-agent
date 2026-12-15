@@ -79,8 +79,12 @@ pub fn extract_codes(text: &str, cfg: &Config) -> Vec<ExtractedCode> {
             continue;
         }
 
-        let ctx_window = context_window(text, start, i, cfg.context_window_bytes);
-        if non_otp_term_nearby(&ctx_window, cfg) {
+        let ctx_start = ctx_window_start(text, start, cfg.context_window_bytes);
+        let ctx_end = ceil_char_boundary(
+            text,
+            i.saturating_add(cfg.context_window_bytes).min(text.len()),
+        );
+        if non_otp_term_nearby(&text[ctx_start..ctx_end], cfg) {
             continue;
         }
 
@@ -96,13 +100,6 @@ pub fn extract_codes(text: &str, cfg: &Config) -> Vec<ExtractedCode> {
 fn ctx_window_start(text: &str, start: usize, ctx_bytes: usize) -> usize {
     let raw = start.saturating_sub(ctx_bytes);
     floor_char_boundary(text, raw)
-}
-
-/// Returns a lowercase context window around `start..end`, clamped to char boundaries.
-fn context_window(text: &str, start: usize, end: usize, ctx_bytes: usize) -> String {
-    let cs = ctx_window_start(text, start, ctx_bytes);
-    let ce = ceil_char_boundary(text, end.saturating_add(ctx_bytes).min(text.len()));
-    text[cs..ce].to_lowercase()
 }
 
 /// Walk backward from `pos` to a char boundary (or 0).
@@ -130,20 +127,31 @@ fn dates_like_yyyymmdd(digits: &str) -> bool {
 fn currency_prefix(text: &str, start: usize, cfg: &Config) -> bool {
     let cs = ctx_window_start(text, start, cfg.context_window_bytes);
     let before = &text[cs..start];
-    let lower = before.to_lowercase();
     cfg.currency_symbols
         .iter()
         .any(|s| before.ends_with(s.as_str()))
-        || cfg
-            .currency_codes
-            .iter()
-            .any(|code| lower.trim_end().ends_with(code.as_str()))
+        || cfg.currency_codes.iter().any(|code| {
+            ends_with_ascii_case_insensitive(before.trim_end().as_bytes(), code.as_bytes())
+        })
 }
 
-fn non_otp_term_nearby(ctx_lower: &str, cfg: &Config) -> bool {
+fn non_otp_term_nearby(ctx: &str, cfg: &Config) -> bool {
+    let haystack = ctx.as_bytes();
     cfg.non_otp_terms
         .iter()
-        .any(|t| ctx_lower.contains(t.as_str()))
+        .any(|t| contains_ascii_case_insensitive(haystack, t.as_bytes()))
+}
+
+fn contains_ascii_case_insensitive(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+fn ends_with_ascii_case_insensitive(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.len() >= needle.len()
+        && haystack[haystack.len() - needle.len()..].eq_ignore_ascii_case(needle)
 }
 
 /// Returns true when the digit span at `start..end` is connected to

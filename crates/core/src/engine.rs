@@ -87,15 +87,15 @@ pub fn retrieve(
         }
         any_domain_match = true;
 
-        for extracted in extract_codes(&msg.body, cfg) {
-            let age = now.saturating_sub(msg.received_at) as u64;
-            if age <= max_age {
-                if fresh_codes.insert(extracted.code.clone()) {
+        let age = now.saturating_sub(msg.received_at) as u64;
+        if age <= max_age {
+            for extracted in extract_codes(&msg.body, cfg) {
+                if fresh_codes.insert(extracted.code) {
                     fresh_source.get_or_insert(msg.source);
                 }
-            } else {
-                any_expired = true;
             }
+        } else if !extract_codes(&msg.body, cfg).is_empty() {
+            any_expired = true;
         }
     }
 
@@ -127,8 +127,7 @@ fn read_sources(
 }
 
 fn classify(fresh: HashSet<String>, source: Option<Source>, any_expired: bool) -> RetrievalOutcome {
-    let codes: Vec<String> = fresh.into_iter().collect();
-    let count = codes.len();
+    let count = fresh.len();
 
     if count == 0 {
         let err = if any_expired {
@@ -140,7 +139,10 @@ fn classify(fresh: HashSet<String>, source: Option<Source>, any_expired: bool) -
     }
 
     if count == 1 {
-        return RetrievalOutcome::success(codes.into_iter().next().unwrap_or_default(), source);
+        return match fresh.into_iter().next() {
+            Some(code) => RetrievalOutcome::success(code, source),
+            None => RetrievalOutcome::failure(OtpError::NoMatchingOtp),
+        };
     }
 
     RetrievalOutcome::failure(OtpError::AmbiguousOtp)
