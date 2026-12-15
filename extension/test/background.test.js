@@ -81,6 +81,21 @@ describe("background service worker", () => {
       );
     });
 
+    it("drops non-numeric wait_seconds", async () => {
+      chrome.runtime.sendNativeMessage.mockResolvedValue({ ok: true, code: "123456" });
+
+      await callListener({
+        action: "get_otp",
+        domain: "example.com",
+        wait_seconds: "30",
+      });
+
+      expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledWith(
+        "com.otpagent.host",
+        { action: "get_otp", domain: "example.com" },
+      );
+    });
+
     it("works with sender.url fallback when origin is missing", async () => {
       chrome.runtime.sendNativeMessage.mockResolvedValue({ ok: true, code: "123456" });
 
@@ -115,6 +130,14 @@ describe("background service worker", () => {
       const resp = await callListener(
         { action: "get_otp", domain: "example.com" },
         { origin: undefined, url: undefined },
+      );
+      expect(resp).toEqual({ ok: false, error: "invalid_request", message: "invalid_request" });
+    });
+
+    it("rejects malformed sender.url fallback", async () => {
+      const resp = await callListener(
+        { action: "get_otp", domain: "example.com" },
+        { origin: undefined, url: "not-a-valid-url", frameId: 0 },
       );
       expect(resp).toEqual({ ok: false, error: "invalid_request", message: "invalid_request" });
     });
@@ -174,6 +197,11 @@ describe("background service worker", () => {
       expect(resp).toEqual({ ok: false, error: "invalid_domain", message: "invalid_domain" });
     });
 
+    it("rejects overly long domain", async () => {
+      const resp = await callListener({ action: "get_otp", domain: "a".repeat(254) });
+      expect(resp).toEqual({ ok: false, error: "invalid_domain", message: "invalid_domain" });
+    });
+
     it("rejects domain with whitespace", async () => {
       const resp = await callListener({ action: "get_otp", domain: "exa mple.com" });
       expect(resp).toEqual({ ok: false, error: "invalid_domain", message: "invalid_domain" });
@@ -202,11 +230,14 @@ describe("background service worker", () => {
 
   describe("sendNativeMessage failure", () => {
     it("returns null when native host is unreachable", async () => {
+      const debug = vi.spyOn(console, "debug");
       chrome.runtime.sendNativeMessage.mockRejectedValue(new Error("host not found"));
 
       const resp = await callListener({ action: "get_otp", domain: "example.com" });
 
       expect(resp).toBeNull();
+      expect(debug).toHaveBeenCalledWith("OTP Agent: native host error", "host not found");
+      debug.mockRestore();
     });
   });
 });

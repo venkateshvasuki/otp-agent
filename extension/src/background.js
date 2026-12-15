@@ -6,8 +6,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: false, error: "invalid_request", message: "invalid_request" });
     return false;
   }
-  const senderProto = origin.startsWith("https://") ? "https:" : origin.startsWith("http://") ? "http:" : null;
-  if (!senderProto) {
+  if (!origin.startsWith("https://") && !origin.startsWith("http://")) {
     sendResponse({ ok: false, error: "invalid_request", message: "invalid_request" });
     return false;
   }
@@ -26,7 +25,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   const domain = message.domain;
 
-  if (!domain || /\s/.test(domain) || domain.includes("/") || domain.includes(":") || domain.includes("?") || domain.includes("#")) {
+  if (!domain || domain.length > 253 || /\s/.test(domain) || domain.includes("/") || domain.includes(":") || domain.includes("?") || domain.includes("#")) {
     sendResponse({ ok: false, error: "invalid_domain", message: "invalid_domain" });
     return false;
   }
