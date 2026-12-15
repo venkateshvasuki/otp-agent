@@ -9,6 +9,10 @@ fn db_path() -> String {
     concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/chat_text.db").to_owned()
 }
 
+fn schema_db_path() -> String {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/chat_schema.db").to_owned()
+}
+
 fn cfg() -> Config {
     Config::default()
 }
@@ -181,4 +185,63 @@ fn messages_orphan_handle_does_not_crash() {
         .expect("orphan handle row must be present via LEFT JOIN");
     assert_eq!(msg.sender, "");
     assert_eq!(msg.source, Source::Imessage);
+}
+
+// ── schema-aware reads: attributedBody + nanosecond dates ─────────────
+
+const RECENT_WINDOW_SECONDS: u64 = 365 * 86400;
+
+#[test]
+fn messages_decodes_attributed_body_when_text_null() {
+    #[allow(clippy::unwrap_used)]
+    let msgs = messages::query_messages(&schema_db_path(), RECENT_WINDOW_SECONDS, &cfg()).unwrap();
+    let decoded = msgs
+        .iter()
+        .find(|m| m.body == "Your code is 123456")
+        .expect("NULL-text recent row must decode from attributedBody");
+    assert_eq!(decoded.source, Source::Imessage);
+    assert_eq!(decoded.sender, "+15551234567");
+    assert_eq!(msgs.len(), 2, "two recent rows expected");
+}
+
+#[test]
+fn messages_time_window_cuts_off_old_nanosecond_rows() {
+    #[allow(clippy::unwrap_used)]
+    let msgs = messages::query_messages(&schema_db_path(), RECENT_WINDOW_SECONDS, &cfg()).unwrap();
+    // The 500-day-old nanosecond row must be cut off even though its blob
+    // is decodable; it must not surface as a recent message.
+    assert!(
+        !msgs.iter().any(|m| m.body == "OTP: 789012"),
+        "old decodable nanosecond row leaked through: {msgs:?}"
+    );
+}
+
+#[test]
+fn messages_recent_second_unit_row_still_works() {
+    #[allow(clippy::unwrap_used)]
+    let msgs = messages::query_messages(&schema_db_path(), RECENT_WINDOW_SECONDS, &cfg()).unwrap();
+    let sec = msgs
+        .iter()
+        .find(|m| m.body == "Recent seconds: 445566")
+        .expect("recent second-unit row must be returned");
+    assert_eq!(sec.source, Source::Sms);
+    assert_eq!(sec.sender, "+449999888877");
+}
+
+#[test]
+fn messages_malformed_attributed_body_skipped() {
+    // The nil-object blob decodes to None and the row is skipped; the query
+    // succeeds and every other recent row still arrives.
+    #[allow(clippy::unwrap_used)]
+    let msgs = messages::query_messages(&schema_db_path(), RECENT_WINDOW_SECONDS, &cfg()).unwrap();
+    let bodies: Vec<&str> = msgs.iter().map(|m| m.body.as_str()).collect();
+    assert!(
+        bodies.contains(&"Your code is 123456"),
+        "decodable row missing; bodies: {bodies:?}"
+    );
+    assert!(
+        bodies.contains(&"Recent seconds: 445566"),
+        "second-unit row missing; bodies: {bodies:?}"
+    );
+    assert_eq!(msgs.len(), 2, "malformed row must be skipped, not fatal");
 }
