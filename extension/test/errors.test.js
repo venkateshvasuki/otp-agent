@@ -109,9 +109,12 @@ describe("surfaceError", () => {
 });
 
 describe("isAllowedScheme", () => {
-  it("accepts http: and https:", () => {
-    expect(isAllowedScheme("http:")).toBe(true);
+  it("accepts https:", () => {
     expect(isAllowedScheme("https:")).toBe(true);
+  });
+
+  it("rejects http:", () => {
+    expect(isAllowedScheme("http:")).toBe(false);
   });
 
   it("rejects chrome:", () => {
@@ -133,6 +136,7 @@ describe("scheme validation in tryAutofill", () => {
   });
 
   it.each([
+    ["http:", "http://example.com/login"],
     ["chrome:", "chrome://extensions"],
     ["file:", "file:///Users/test/page.html"],
     ["about:", "about:blank"],

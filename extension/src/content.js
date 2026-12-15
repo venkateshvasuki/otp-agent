@@ -17,7 +17,7 @@ let cooldownUntil = 0;
  * native host, and fill the field with the returned code.
  */
 export async function tryAutofill() {
-  // Defense-in-depth: manifest.json already restricts matches to http/https.
+  // Defense-in-depth: manifest.json already restricts matches to https.
   if (!isAllowedScheme(window.location.protocol)) return;
 
   // Split (per-character) OTP path: check before single-input path.
