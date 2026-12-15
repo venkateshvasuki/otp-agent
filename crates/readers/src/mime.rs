@@ -217,17 +217,14 @@ fn bytes_to_string(bytes: &[u8], charset: Option<&str>) -> String {
 /// Standard base64 decoder (no URL-safe mapping).
 /// Public so the Gmail reader can feed it url-decoded input.
 pub fn decode_base64(input: &[u8]) -> Vec<u8> {
-    let filtered: Vec<u8> = input
-        .iter()
-        .copied()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
-
-    let mut out = Vec::with_capacity(filtered.len() * 3 / 4);
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
     let mut buf: u32 = 0;
     let mut bits: u32 = 0;
 
-    for &b in &filtered {
+    for &b in input {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
         let val = match b {
             b'A'..=b'Z' => b - b'A',
             b'a'..=b'z' => b - b'a' + 26,
@@ -326,6 +323,9 @@ fn strip_html(html: &str) -> String {
 }
 
 pub(crate) fn memmem(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
@@ -355,6 +355,11 @@ fn skip_crlf(data: &[u8], pos: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memmem_empty_needle_returns_zero() {
+        assert_eq!(memmem(b"abc", b""), Some(0));
+    }
 
     #[test]
     fn decode_7bit_plain_text() {

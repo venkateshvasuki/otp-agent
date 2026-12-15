@@ -31,10 +31,15 @@ pub fn read_frame<R: Read>(
         return Err(OtpError::InvalidRequest);
     }
 
-    let mut buf = vec![0u8; len as usize];
+    let mut buf = Vec::with_capacity(len as usize);
     reader
-        .read_exact(&mut buf)
+        .by_ref()
+        .take(len as u64)
+        .read_to_end(&mut buf)
         .map_err(|_| OtpError::InvalidRequest)?;
+    if buf.len() != len as usize {
+        return Err(OtpError::InvalidRequest);
+    }
 
     String::from_utf8(buf)
         .map(Some)
