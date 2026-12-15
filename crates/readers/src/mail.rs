@@ -14,26 +14,39 @@ use otp_core::error::OtpError;
 use otp_core::types::{RawMessage, Source, TimeWindow};
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::mime;
 use crate::normalize;
 
+/// Bytes read first to locate the Date header before reading a full message.
+const HEADER_PREFIX_BYTES: u64 = 64 * 1024;
+
 /// A reader that scans an Apple Mail store directory.
 pub struct MailReader {
     store_root: String,
+    max_message_bytes: u64,
 }
 
 impl MailReader {
-    /// Creates a reader that scans `.emlx` files under the given store root.
-    pub fn new(store_root: String) -> Self {
-        Self { store_root }
+    /// Creates a reader that scans `.emlx` files under the given store root,
+    /// skipping any message larger than `max_message_bytes`.
+    pub fn new(store_root: String, max_message_bytes: u64) -> Self {
+        Self {
+            store_root,
+            max_message_bytes,
+        }
     }
 }
 
 impl SourceReader for MailReader {
     fn read(&self, window: &TimeWindow) -> Result<Vec<RawMessage>, OtpError> {
-        query_mail(&self.store_root, window.max_age_seconds)
+        query_mail(
+            &self.store_root,
+            window.max_age_seconds,
+            self.max_message_bytes,
+        )
     }
 }
 
@@ -42,7 +55,11 @@ impl SourceReader for MailReader {
 ///
 /// The store root is typically `~/Library/Mail`.  The `V<n>` version
 /// directories are discovered automatically.
-pub fn query_mail(store_root: &str, max_age_seconds: u64) -> Result<Vec<RawMessage>, OtpError> {
+pub fn query_mail(
+    store_root: &str,
+    max_age_seconds: u64,
+    max_message_bytes: u64,
+) -> Result<Vec<RawMessage>, OtpError> {
     let root = Path::new(store_root);
     if !root.is_dir() {
         return Err(OtpError::MailUnavailable);
@@ -58,18 +75,18 @@ pub fn query_mail(store_root: &str, max_age_seconds: u64) -> Result<Vec<RawMessa
     }
 
     for path in emlx_files {
-        let content = match fs::read(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
+        // Cap: skip files larger than max_message_bytes without reading them.
+        if file_size(&path) > Some(max_message_bytes) {
+            continue;
+        }
 
-        let msg = match parse_emlx(&content, &path) {
-            Ok(m) => m,
-            Err(_) => continue,
+        // Read only a header-sized prefix first; old messages are dropped
+        // before their full body is loaded.
+        let prefix = match read_prefix(&path, HEADER_PREFIX_BYTES) {
+            Some(p) => p,
+            None => continue,
         };
-
-        let received_at = msg
-            .date
+        let received_at = date_from_emlx_header(&prefix)
             .map(|d| d.timestamp())
             .unwrap_or_else(|| file_mtime(&path).unwrap_or(0));
 
@@ -77,9 +94,19 @@ pub fn query_mail(store_root: &str, max_age_seconds: u64) -> Result<Vec<RawMessa
             continue;
         }
 
+        let content = match fs::read(&path) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+
+        let mut msg = match parse_emlx(&content, &path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+
         let dedup_key = msg
             .message_id
-            .clone()
+            .take()
             .unwrap_or_else(|| format!("{}:{}", path.display(), received_at));
 
         if !seen_ids.insert(dedup_key) {
@@ -113,6 +140,32 @@ struct EmlxMessage {
     message_id: Option<String>,
     /// Raw RFC 5322 content (headers + body).
     raw: Vec<u8>,
+}
+
+/// Reads at most `limit` bytes from the start of a file.
+fn read_prefix(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(limit).read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// Extracts the `Date:` header from an .emlx header prefix.
+fn date_from_emlx_header(data: &[u8]) -> Option<DateTime<Utc>> {
+    let body_start = data.iter().position(|&b| b == b'\n')?;
+    let count_line = &data[..body_start];
+    let count_str = std::str::from_utf8(count_line.trim_ascii_end()).ok()?;
+    count_str.parse::<usize>().ok()?;
+    let email_bytes = &data[body_start + 1..];
+    let header_end = find_header_end(email_bytes);
+    let header_bytes = &email_bytes[..header_end];
+    let unfolded = unfold_headers(header_bytes);
+    for line in unfolded.split(|&b| b == b'\n') {
+        if let Some(val) = header_value(line, b"date:") {
+            return parse_email_date(&val);
+        }
+    }
+    None
 }
 
 /// Parses a single `.emlx` file into an [`EmlxMessage`].
@@ -297,6 +350,11 @@ fn extract_addr(from: &str) -> String {
     from.trim().to_string()
 }
 
+/// Returns the size of a file in bytes.
+fn file_size(path: &Path) -> Option<u64> {
+    fs::metadata(path).ok().map(|m| m.len())
+}
+
 /// Returns the modification time of a file as a Unix timestamp.
 fn file_mtime(path: &Path) -> Option<i64> {
     fs::metadata(path)
@@ -309,6 +367,9 @@ fn file_mtime(path: &Path) -> Option<i64> {
 }
 
 /// Recursively discovers all `.emlx` files under the store root.
+///
+/// Uses `DirEntry::file_type()` which does not follow symlinks, so symlinks
+/// pointing outside the store are skipped rather than followed.
 fn discover_emlx_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut dirs = vec![root.to_path_buf()];
@@ -319,12 +380,16 @@ fn discover_emlx_files(root: &Path) -> Vec<PathBuf> {
             Err(_) => continue,
         };
         for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if path.extension().is_some_and(|e| e == "emlx") {
-                files.push(path);
+            let ft = match entry.file_type() {
+                Ok(t) => t,
+                Err(_) => continue,
+            };
+            if ft.is_dir() {
+                dirs.push(entry.path());
+            } else if ft.is_file() && entry.path().extension().is_some_and(|e| e == "emlx") {
+                files.push(entry.path());
             }
+            // Non-regular entries (symlinks, sockets, etc.) are skipped.
         }
     }
 

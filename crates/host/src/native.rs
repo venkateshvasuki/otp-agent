@@ -189,7 +189,7 @@ fn build_readers(cfg: &Config) -> Vec<Box<dyn SourceReader>> {
     let mail_path = expand_path(&cfg.default_mail_path);
     vec![
         Box::new(MessagesReader::new(db_path, cfg.clone())) as Box<dyn SourceReader>,
-        Box::new(MailReader::new(mail_path)) as Box<dyn SourceReader>,
+        Box::new(MailReader::new(mail_path, cfg.mail_max_message_bytes)) as Box<dyn SourceReader>,
     ]
 }
 

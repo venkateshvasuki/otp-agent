@@ -45,6 +45,8 @@ pub struct Config {
     pub gmail_timeout_secs: u64,
     #[serde(default = "default_gmail_max_body_bytes")]
     pub gmail_max_body_bytes: u64,
+    #[serde(default = "default_mail_max_message_bytes")]
+    pub mail_max_message_bytes: u64,
     #[serde(default = "default_retry_initial_backoff_secs")]
     pub retry_initial_backoff_secs: u64,
     #[serde(default = "default_default_max_age_seconds")]
@@ -80,6 +82,10 @@ fn default_gmail_timeout_secs() -> u64 {
 }
 
 fn default_gmail_max_body_bytes() -> u64 {
+    10 * 1024 * 1024
+}
+
+fn default_mail_max_message_bytes() -> u64 {
     10 * 1024 * 1024
 }
 
@@ -196,6 +202,9 @@ fn merge(base: &mut Config, user: Config) {
     if user.gmail_max_body_bytes != 0 {
         base.gmail_max_body_bytes = user.gmail_max_body_bytes;
     }
+    if user.mail_max_message_bytes != 0 {
+        base.mail_max_message_bytes = user.mail_max_message_bytes;
+    }
     if user.retry_initial_backoff_secs != 0 {
         base.retry_initial_backoff_secs = user.retry_initial_backoff_secs;
     }
@@ -258,6 +267,7 @@ mod tests {
         assert_eq!(cfg.menubar_refresh_secs, 3);
         assert_eq!(cfg.gmail_timeout_secs, 10);
         assert_eq!(cfg.gmail_max_body_bytes, 10 * 1024 * 1024);
+        assert_eq!(cfg.mail_max_message_bytes, 10 * 1024 * 1024);
         assert_eq!(cfg.retry_initial_backoff_secs, 1);
         assert_eq!(cfg.default_max_age_seconds, 180);
         assert!(cfg.default_db_path.contains("chat.db"));
