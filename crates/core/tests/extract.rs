@@ -93,3 +93,27 @@ fn no_keyword_no_extraction() {
     assert!(extract_codes("Here is 123456 for you", &c).is_empty());
     assert!(extract_codes("Call me at 5551234567", &c).is_empty());
 }
+
+#[test]
+fn trailing_slash_after_code_no_panic() {
+    let c = cfg();
+    let codes = extract_codes("OTP: 1234/", &c);
+    assert_eq!(codes.len(), 1);
+    assert_eq!(codes[0].code, "1234");
+}
+
+#[test]
+fn trailing_dash_after_code_no_panic() {
+    let c = cfg();
+    let codes = extract_codes("OTP: 1234-", &c);
+    assert_eq!(codes.len(), 1);
+    assert_eq!(codes[0].code, "1234");
+}
+
+#[test]
+fn trailing_slash_after_code_with_multibyte_prefix_no_panic() {
+    let c = cfg();
+    let codes = extract_codes("OTP: 😀 1234/", &c);
+    assert_eq!(codes.len(), 1);
+    assert_eq!(codes[0].code, "1234");
+}
