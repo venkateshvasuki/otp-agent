@@ -1,9 +1,7 @@
 import { nativeTimeoutMs, waitSeconds, applyHostConfig } from "./config.js";
 
-const HOST_NAME = "com.otpagent.host";
-
 /**
- * Send an OTP request to the native host over Native Messaging.
+ * Send an OTP request through the background service worker.
  * Returns the parsed response, or null if the request fails.
  */
 export async function requestOTP(domain) {
@@ -14,7 +12,7 @@ export async function requestOTP(domain) {
 
   try {
     const response = await Promise.race([
-      chrome.runtime.sendNativeMessage(HOST_NAME, {
+      chrome.runtime.sendMessage({
         action: "get_otp",
         domain,
         wait_seconds: waitSeconds(),
@@ -29,7 +27,7 @@ export async function requestOTP(domain) {
     return response;
   } catch (err) {
     clearTimeout(timeoutId);
-    console.debug("OTP Agent: native host unreachable", err.message);
+    console.debug("OTP Agent: background unreachable", err.message);
     return null;
   }
 }

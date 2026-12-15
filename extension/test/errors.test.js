@@ -15,7 +15,7 @@ async function setupContentScript({ protocol = "https:", href = "https://example
   }));
 
   globalThis.chrome = {
-    runtime: { sendNativeMessage: vi.fn() },
+    runtime: { sendMessage: vi.fn() },
   };
 
   Object.defineProperty(window, "location", {
@@ -145,7 +145,7 @@ describe("scheme validation in tryAutofill", () => {
 
     await tryAutofill();
 
-    expect(chrome.runtime.sendNativeMessage).not.toHaveBeenCalled();
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -164,7 +164,7 @@ describe("host error response in tryAutofill", () => {
   it("does not fill the field and surfaces the error", async () => {
     const tryAutofill = await setupContentScript();
 
-    chrome.runtime.sendNativeMessage.mockResolvedValue({
+    chrome.runtime.sendMessage.mockResolvedValue({
       ok: false,
       message: "no_matching_otp",
     });
@@ -176,7 +176,7 @@ describe("host error response in tryAutofill", () => {
     await tryAutofill();
 
     expect(input.value).toBe("");
-    expect(chrome.runtime.sendNativeMessage).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
     expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "no_matching_otp");
   });
 });
@@ -189,7 +189,7 @@ describe("non-empty field not overwritten", () => {
   it("does not overwrite a field that already has a value", async () => {
     const tryAutofill = await setupContentScript();
 
-    chrome.runtime.sendNativeMessage.mockResolvedValue({
+    chrome.runtime.sendMessage.mockResolvedValue({
       ok: true,
       code: "123456",
     });
@@ -201,7 +201,7 @@ describe("non-empty field not overwritten", () => {
 
     await tryAutofill();
 
-    expect(chrome.runtime.sendNativeMessage).not.toHaveBeenCalled();
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
     expect(input.value).toBe("existing-value");
   });
 });
