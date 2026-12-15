@@ -36,10 +36,11 @@ if [ ! -f "$JAR" ]; then
   git -C "$BUILD_DIR" checkout "$TLAPLUS_COMMIT"
   echo "==> Building tla2tools.jar ..."
   TLATOOLS_DIR="$BUILD_DIR/tlatools/org.lamport.tlatools"
+  # ant compile-dist expects test-class directory to exist
   mkdir -p "$TLATOOLS_DIR/test-class"
   ant -f "$TLATOOLS_DIR/customBuild.xml" compile dist
   cp "$TLATOOLS_DIR/dist/tla2tools.jar" "${JAR}.part"
-  echo "==> Verifying SHA-256 ..."
+  echo "==> Recording SHA-256 ..."
   ACTUAL_SHA256=$(shasum -a 256 "${JAR}.part" | cut -d' ' -f1)
   if [ -z "$ACTUAL_SHA256" ]; then
     echo "Failed to compute SHA-256 of built jar" >&2

@@ -78,8 +78,10 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         id: cache-jar
         with:
-          path: .tla-cache/tla2tools.jar
-          key: tla2tools-${{ env.TLAPLUS_COMMIT }}
+          path: |
+            .tla-cache/tla2tools.jar
+            .tla-cache/tla2tools.jar.sha256
+          key: tla2tools-v1-${{ env.TLAPLUS_COMMIT }}
       - name: Install Ant
         if: steps.cache-jar.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y ant
