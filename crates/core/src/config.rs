@@ -129,6 +129,8 @@ pub struct Config {
     /// Native Messaging read/write deadline, in milliseconds.
     #[serde(default = "default_native_timeout_ms")]
     pub native_timeout_ms: u64,
+    #[serde(default = "default_extension_wait_seconds")]
+    pub extension_wait_seconds: u64,
     /// Upper bound on any retrieval's max age, in seconds.
     #[serde(default = "default_server_max_age_seconds")]
     pub server_max_age_seconds: u64,
@@ -177,10 +179,16 @@ pub struct Config {
     /// Gmail OAuth token path used when a caller does not pass one.
     #[serde(default)]
     pub default_gmail_token_path: String,
+    #[serde(default)]
+    pub default_status_path: String,
 }
 
 fn default_native_timeout_ms() -> u64 {
     30_000
+}
+
+fn default_extension_wait_seconds() -> u64 {
+    15
 }
 
 fn default_server_max_age_seconds() -> u64 {
@@ -312,6 +320,9 @@ fn merge(base: &mut Config, user: Config) {
     if user.native_timeout_ms != 0 {
         base.native_timeout_ms = user.native_timeout_ms;
     }
+    if user.extension_wait_seconds != 0 {
+        base.extension_wait_seconds = user.extension_wait_seconds;
+    }
     if user.server_max_age_seconds != 0 {
         base.server_max_age_seconds = user.server_max_age_seconds;
     }
@@ -359,6 +370,9 @@ fn merge(base: &mut Config, user: Config) {
     }
     if !user.default_gmail_token_path.is_empty() {
         base.default_gmail_token_path = user.default_gmail_token_path;
+    }
+    if !user.default_status_path.is_empty() {
+        base.default_status_path = user.default_status_path;
     }
 }
 
@@ -421,6 +435,8 @@ mod tests {
         assert_eq!(cfg.ns_threshold, 10_000_000_000);
         assert_eq!(cfg.max_frame_size, 1_048_576);
         assert_eq!(cfg.native_timeout_ms, 30_000);
+        assert_eq!(cfg.extension_wait_seconds, 15);
+        assert!(cfg.default_status_path.contains("status.json"));
         assert_eq!(cfg.server_max_age_seconds, 86_400);
         assert_eq!(cfg.server_max_wait_seconds, 300);
         assert_eq!(cfg.status_stale_seconds, 30);
