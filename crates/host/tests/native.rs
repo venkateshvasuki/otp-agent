@@ -283,7 +283,7 @@ fn known_domain_returns_otp_code() {
     assert!(parsed["source"].is_string());
     assert!(parsed["config"]["non_otp_types"].is_array());
     assert_eq!(parsed["config"]["native_timeout_ms"], 30_000);
-    assert!(parsed["config"]["wait_seconds"].as_u64().unwrap() <= 30);
+    assert_eq!(parsed["config"]["wait_seconds"], 15);
     let status: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&cfg.default_status_path).expect("status file"))
             .expect("status json");

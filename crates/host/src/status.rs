@@ -79,3 +79,46 @@ fn atomic_write(path: &Path, json: &str) {
         let _ = std::fs::remove_file(&tmp);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use otp_core::types::Source;
+
+    #[test]
+    fn record_preserves_existing_fields_and_never_writes_code() {
+        let dir = std::env::temp_dir().join(format!(
+            "otp_host_status_test_{}_{}",
+            std::process::id(),
+            now_epoch()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("status.json");
+        let seed = serde_json::json!({
+            "access": {
+                "messages": "ok",
+                "mail": "denied",
+                "gmail": "not_configured",
+                "probed_at": 1
+            },
+            "custom": 42
+        });
+        std::fs::write(&path, seed.to_string()).unwrap();
+
+        let outcome = RetrievalOutcome::success("654321".into(), Some(Source::Mail));
+        record_retrieval(path.to_str().unwrap(), "accounts.example.com", &outcome);
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("654321"));
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(doc["access"]["messages"], "ok");
+        assert_eq!(doc["custom"], 42);
+        assert!(doc["host_last_seen_at"].is_i64());
+        assert_eq!(doc["last_retrieval"]["domain"], "accounts.example.com");
+        assert_eq!(doc["last_retrieval"]["source"], "mail");
+        assert_eq!(doc["last_retrieval"]["candidate_count"], 1);
+        assert_eq!(doc["last_retrieval"]["ok"], true);
+        assert!(doc["last_retrieval"]["at"].is_i64());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

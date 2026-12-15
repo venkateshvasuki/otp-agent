@@ -38,6 +38,8 @@ default_max_age_seconds = 60
 menubar_refresh_secs = 5
 mail_max_message_bytes = 5242880
 default_gmail_token_path = "/tmp/custom-gmail-token"
+extension_wait_seconds = 12
+default_status_path = "/tmp/custom-status.json"
 "#;
     std::fs::write(&user_config, user_toml).unwrap();
 
@@ -53,6 +55,8 @@ default_gmail_token_path = "/tmp/custom-gmail-token"
     assert_eq!(cfg.menubar_refresh_secs, 5);
     assert_eq!(cfg.mail_max_message_bytes, 5242880);
     assert_eq!(cfg.default_gmail_token_path, "/tmp/custom-gmail-token");
+    assert_eq!(cfg.extension_wait_seconds, 12);
+    assert_eq!(cfg.default_status_path, "/tmp/custom-status.json");
 
     let _ = std::fs::remove_dir_all(&fake_home);
 }
