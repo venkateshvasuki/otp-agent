@@ -3,9 +3,90 @@
 //! TOML configuration with committed defaults and optional user override.
 
 use serde::Deserialize;
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 /// Default string value for the committed config path.
 const COMMITTED_CONFIG: &str = include_str!("../../../config.toml");
+
+/// Errors from checked reads of user-owned trust files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrustedFileError {
+    /// File is missing.
+    NotFound,
+    /// File permissions deny reading.
+    PermissionDenied,
+    /// File is larger than the configured byte cap.
+    TooLarge,
+    /// File is not a regular user-owned non-writable file.
+    Unsafe,
+    /// Other I/O failure.
+    Io(String),
+}
+
+impl std::fmt::Display for TrustedFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TrustedFileError::NotFound => write!(f, "file not found"),
+            TrustedFileError::PermissionDenied => write!(f, "permission denied"),
+            TrustedFileError::TooLarge => write!(f, "file exceeds configured size cap"),
+            TrustedFileError::Unsafe => write!(f, "file is not a safe user-owned file"),
+            TrustedFileError::Io(msg) => write!(f, "I/O error: {msg}"),
+        }
+    }
+}
+
+/// Read a user-owned local trust file with ownership, mode and size checks.
+pub fn read_trusted_file(path: &str, max_bytes: u64) -> Result<String, TrustedFileError> {
+    let meta = std::fs::metadata(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => TrustedFileError::NotFound,
+        std::io::ErrorKind::PermissionDenied => TrustedFileError::PermissionDenied,
+        _ => TrustedFileError::Io(e.to_string()),
+    })?;
+    if !meta.is_file() {
+        return Err(TrustedFileError::Unsafe);
+    }
+    let owner_uid = current_owner_uid().ok_or(TrustedFileError::Unsafe)?;
+    check_trusted_meta(&meta, owner_uid, max_bytes)?;
+
+    let file = std::fs::File::open(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => TrustedFileError::PermissionDenied,
+        _ => TrustedFileError::Io(e.to_string()),
+    })?;
+    let mut text = String::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_string(&mut text)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::PermissionDenied => TrustedFileError::PermissionDenied,
+            _ => TrustedFileError::Io(e.to_string()),
+        })?;
+    if text.len() as u64 > max_bytes {
+        return Err(TrustedFileError::TooLarge);
+    }
+    Ok(text)
+}
+
+fn current_owner_uid() -> Option<u32> {
+    let home = std::env::var("HOME").ok()?;
+    std::fs::metadata(home).ok().map(|m| m.uid())
+}
+
+fn check_trusted_meta(
+    meta: &std::fs::Metadata,
+    owner_uid: u32,
+    max_bytes: u64,
+) -> Result<(), TrustedFileError> {
+    if meta.uid() != owner_uid {
+        return Err(TrustedFileError::Unsafe);
+    }
+    if meta.permissions().mode() & 0o022 != 0 {
+        return Err(TrustedFileError::Unsafe);
+    }
+    if meta.len() > max_bytes {
+        return Err(TrustedFileError::TooLarge);
+    }
+    Ok(())
+}
 
 /// Fully resolved OTP agent configuration.
 #[derive(Debug, Clone, Deserialize)]
@@ -47,6 +128,12 @@ pub struct Config {
     pub gmail_max_body_bytes: u64,
     #[serde(default = "default_mail_max_message_bytes")]
     pub mail_max_message_bytes: u64,
+    #[serde(default = "default_config_max_bytes")]
+    pub config_max_bytes: u64,
+    #[serde(default = "default_registry_max_bytes")]
+    pub registry_max_bytes: u64,
+    #[serde(default = "default_gmail_token_max_bytes")]
+    pub gmail_token_max_bytes: u64,
     #[serde(default = "default_retry_initial_backoff_secs")]
     pub retry_initial_backoff_secs: u64,
     #[serde(default = "default_default_max_age_seconds")]
@@ -89,6 +176,18 @@ fn default_mail_max_message_bytes() -> u64 {
     10 * 1024 * 1024
 }
 
+fn default_config_max_bytes() -> u64 {
+    1_048_576
+}
+
+fn default_registry_max_bytes() -> u64 {
+    1_048_576
+}
+
+fn default_gmail_token_max_bytes() -> u64 {
+    4_096
+}
+
 fn default_retry_initial_backoff_secs() -> u64 {
     1
 }
@@ -129,16 +228,14 @@ impl Config {
         let mut cfg = Self::default();
 
         let user_path = user_config_path_for(home);
-        match std::fs::exists(&user_path) {
-            Ok(true) => {
-                let user_toml = std::fs::read_to_string(&user_path)
-                    .map_err(|e| ConfigError::Io(e.to_string()))?;
+        match read_trusted_file(&user_path, cfg.config_max_bytes) {
+            Ok(user_toml) => {
                 let user_cfg: Config = toml::from_str(&user_toml)
                     .map_err(|e| ConfigError::Malformed(format!("{}: {e}", user_path)))?;
                 merge(&mut cfg, user_cfg);
             }
-            Ok(false) => {}
-            Err(e) => return Err(ConfigError::Io(e.to_string())),
+            Err(TrustedFileError::NotFound) => {}
+            Err(e) => return Err(ConfigError::Io(format!("{}: {e}", user_path))),
         }
 
         Ok(cfg)
@@ -205,6 +302,15 @@ fn merge(base: &mut Config, user: Config) {
     if user.mail_max_message_bytes != 0 {
         base.mail_max_message_bytes = user.mail_max_message_bytes;
     }
+    if user.config_max_bytes != 0 {
+        base.config_max_bytes = user.config_max_bytes;
+    }
+    if user.registry_max_bytes != 0 {
+        base.registry_max_bytes = user.registry_max_bytes;
+    }
+    if user.gmail_token_max_bytes != 0 {
+        base.gmail_token_max_bytes = user.gmail_token_max_bytes;
+    }
     if user.retry_initial_backoff_secs != 0 {
         base.retry_initial_backoff_secs = user.retry_initial_backoff_secs;
     }
@@ -248,6 +354,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn trusted_meta_rejects_wrong_owner_and_oversize() {
+        use std::os::unix::fs::PermissionsExt;
+        let path =
+            std::env::temp_dir().join(format!("otp_trusted_meta_{}.tmp", std::process::id()));
+        std::fs::write(&path, b"abcd").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        let owner = meta.uid();
+        assert!(check_trusted_meta(&meta, owner, 100).is_ok());
+        assert!(matches!(
+            check_trusted_meta(&meta, owner.wrapping_add(1), 100),
+            Err(TrustedFileError::Unsafe)
+        ));
+        assert!(matches!(
+            check_trusted_meta(&meta, owner, 1),
+            Err(TrustedFileError::TooLarge)
+        ));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn committed_defaults_load() {
         let cfg = Config::default();
         assert_eq!(cfg.otp_keywords.len(), 7);
@@ -268,6 +395,9 @@ mod tests {
         assert_eq!(cfg.gmail_timeout_secs, 10);
         assert_eq!(cfg.gmail_max_body_bytes, 10 * 1024 * 1024);
         assert_eq!(cfg.mail_max_message_bytes, 10 * 1024 * 1024);
+        assert_eq!(cfg.config_max_bytes, 1_048_576);
+        assert_eq!(cfg.registry_max_bytes, 1_048_576);
+        assert_eq!(cfg.gmail_token_max_bytes, 4_096);
         assert_eq!(cfg.retry_initial_backoff_secs, 1);
         assert_eq!(cfg.default_max_age_seconds, 180);
         assert!(cfg.default_db_path.contains("chat.db"));

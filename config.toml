@@ -91,6 +91,11 @@ gmail_timeout_secs = 10
 # Gmail reader: response body cap, in bytes (format=raw includes attachments).
 gmail_max_body_bytes = 10_485_760
 
+# Byte caps for trusted local files (user-owned, not group/world-writable).
+config_max_bytes = 1_048_576
+registry_max_bytes = 1_048_576
+gmail_token_max_bytes = 4_096
+
 # Retry backoff: first retry delay, in seconds; exponential thereafter.
 retry_initial_backoff_secs = 1
 

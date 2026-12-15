@@ -165,6 +165,29 @@ fn malformed_json_returns_invalid_request() {
 }
 
 #[test]
+fn malformed_domain_returns_invalid_domain() {
+    let request = serde_json::json!({
+        "action": "get_otp",
+        "domain": "https://example.com/path",
+        "max_age_seconds": 300,
+        "wait_seconds": 0,
+    })
+    .to_string();
+    let mut frame_buf = Vec::new();
+    write_frame(&mut frame_buf, &request, frame_cap()).unwrap();
+    let mut reader = io::Cursor::new(frame_buf);
+    let mut writer = Vec::new();
+    native::serve(&mut reader, &mut writer, &fixture_config());
+    let mut cursor = io::Cursor::new(&writer[..]);
+    let frame = read_frame(&mut cursor, frame_cap())
+        .expect("frame")
+        .expect("some");
+    let parsed: serde_json::Value = serde_json::from_str(&frame).expect("json");
+    assert_eq!(parsed["ok"], false);
+    assert_eq!(parsed["message"], "invalid_domain");
+}
+
+#[test]
 fn unknown_domain_returns_domain_not_configured() {
     let request = serde_json::json!({
         "action": "get_otp",

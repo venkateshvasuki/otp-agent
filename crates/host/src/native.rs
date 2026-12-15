@@ -8,7 +8,7 @@
 
 use std::io::{self, Read, Write};
 
-use otp_core::config::Config;
+use otp_core::config::{read_trusted_file, Config, TrustedFileError};
 use otp_core::engine::{self, SourceReader};
 use otp_core::error::OtpError;
 use otp_core::registry::DomainRegistry;
@@ -84,6 +84,9 @@ fn handle_request(payload: &str, cfg: &Config) -> RetrievalOutcome {
 /// wait window.
 /// `otp_expired` and `ambiguous_otp` are final and are returned immediately.
 fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
+    if !crate::cli::valid_domain(&req.domain) {
+        return RetrievalOutcome::failure(OtpError::InvalidDomain);
+    }
     // Design §5: server-side caps regardless of what the extension requests;
     // an omitted window falls back to the configured default.
     let mut capped_req = req.clone();
@@ -195,9 +198,11 @@ fn build_readers(cfg: &Config) -> Vec<Box<dyn SourceReader>> {
 
 /// Read and parse the registry file.
 fn load_registry(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpError> {
-    let toml_str = std::fs::read_to_string(path).map_err(|e| match e.kind() {
-        io::ErrorKind::PermissionDenied => OtpError::AccessDenied,
-        _ => OtpError::InvalidRequest,
+    let toml_str = read_trusted_file(path, cfg.registry_max_bytes).map_err(|e| match e {
+        TrustedFileError::PermissionDenied | TrustedFileError::Unsafe => OtpError::AccessDenied,
+        TrustedFileError::NotFound | TrustedFileError::TooLarge | TrustedFileError::Io(_) => {
+            OtpError::InvalidRequest
+        }
     })?;
     DomainRegistry::load(&toml_str, cfg).map_err(|_| OtpError::InvalidRequest)
 }

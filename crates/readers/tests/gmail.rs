@@ -213,6 +213,24 @@ fn gmail_whitespace_only_token_file_returns_access_denied() {
     assert_eq!(err, OtpError::AccessDenied);
 }
 
+#[test]
+fn gmail_group_world_writable_token_file_returns_access_denied() {
+    use std::os::unix::fs::PermissionsExt;
+    let (token_path, _tdir) = build_token_file("fake-token");
+    std::fs::set_permissions(&token_path, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let reader = GmailReader::new(token_path, test_cfg());
+    let err = reader.read(&default_window()).unwrap_err();
+    assert_eq!(err, OtpError::AccessDenied);
+}
+
+#[test]
+fn gmail_oversized_token_file_returns_access_denied() {
+    let (token_path, _tdir) = build_token_file(&"a".repeat(5000));
+    let reader = GmailReader::new(token_path, test_cfg());
+    let err = reader.read(&default_window()).unwrap_err();
+    assert_eq!(err, OtpError::AccessDenied);
+}
+
 // ── Transport error propagation ────────────────────────────────────
 
 #[test]
