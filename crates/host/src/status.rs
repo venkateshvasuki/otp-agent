@@ -8,16 +8,6 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Expand a leading `~/` to the user's home directory.
-fn expand_path(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return home + "/" + rest;
-        }
-    }
-    path.to_string()
-}
-
 fn now_epoch() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -27,7 +17,7 @@ fn now_epoch() -> i64 {
 
 /// Record host contact and, on a sourced outcome, retrieval metadata.
 pub fn record_retrieval(status_path: &str, domain: &str, outcome: &RetrievalOutcome) {
-    let path = PathBuf::from(expand_path(status_path));
+    let path = PathBuf::from(status_path);
     let mut doc = read_doc(&path);
     doc["host_last_seen_at"] = serde_json::json!(now_epoch());
     if let Some(source) = outcome.source {

@@ -17,7 +17,23 @@ mod status;
 
 use otp_core::config::Config;
 
+fn config_path_from_args() -> String {
+    let args: Vec<String> = std::env::args().collect();
+    for pair in args.windows(2) {
+        if pair[0] == "--config" || pair[0] == "-c" {
+            return pair[1].clone();
+        }
+    }
+    for arg in &args {
+        if let Some(path) = arg.strip_prefix("--config=") {
+            return path.to_string();
+        }
+    }
+    "config.toml".to_string()
+}
+
 fn main() {
+    let config_path = config_path_from_args();
     #[allow(clippy::expect_used)]
     let event_loop = EventLoop::<()>::with_user_event()
         .build()
@@ -27,7 +43,7 @@ fn main() {
 
     let proxy = event_loop.create_proxy();
 
-    let mut app = MenubarApp::new(proxy);
+    let mut app = MenubarApp::new(&config_path, proxy);
     #[allow(clippy::expect_used)]
     event_loop.run_app(&mut app).expect("event loop");
 }
@@ -40,10 +56,10 @@ struct MenubarApp {
 }
 
 impl MenubarApp {
-    fn new(proxy: EventLoopProxy<()>) -> Self {
-        let cfg = Config::load().unwrap_or_else(|e| {
-            eprintln!("menubar: config load error ({e}), using defaults");
-            Config::default()
+    fn new(config_path: &str, proxy: EventLoopProxy<()>) -> Self {
+        let cfg = Config::load(config_path).unwrap_or_else(|e| {
+            eprintln!("menubar: config load error ({e})");
+            std::process::exit(2);
         });
         Self {
             tray: None,
@@ -133,7 +149,7 @@ impl MenubarApp {
             probed_at: now,
         };
 
-        status::write_access(&block);
+        status::write_access(&block, &self.cfg.default_status_path);
     }
 
     fn refresh_menu(&mut self) {
@@ -177,7 +193,7 @@ fn add_menu_items(menu: Menu, labels: &Labels) -> Menu {
 }
 
 fn compute_labels(cfg: &Config) -> Labels {
-    let doc = status::read();
+    let doc = status::read(&cfg.default_status_path);
     let now = current_epoch();
     let stale_secs = cfg.status_stale_seconds;
 
@@ -248,7 +264,7 @@ fn current_epoch() -> i64 {
 
 /// Gmail state from the configured token path: no network probe.
 fn derive_gmail_state(token_path: &str) -> status::GmailState {
-    let path = status::expand_path(token_path);
+    let path = std::path::PathBuf::from(token_path);
     let Ok(meta) = std::fs::metadata(&path) else {
         return status::GmailState::NotConfigured;
     };
@@ -376,7 +392,7 @@ mod tests {
 
         let token = dir.join("gmail.token");
         std::fs::write(&token, b"{}").unwrap();
-        // Absolute paths pass through expand_path unchanged.
+        // Absolute paths are used as configured.
         assert_eq!(
             derive_gmail_state(&token.to_string_lossy()),
             status::GmailState::Ok

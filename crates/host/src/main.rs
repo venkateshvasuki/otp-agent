@@ -3,15 +3,43 @@
 use clap::Parser;
 use otp_core::config::Config;
 
+fn config_path_from_args(args: &[String]) -> String {
+    for pair in args.windows(2) {
+        if pair[0] == "--config" || pair[0] == "-c" {
+            return pair[1].clone();
+        }
+    }
+    for arg in args {
+        if let Some(path) = arg.strip_prefix("--config=") {
+            return path.to_string();
+        }
+        if let Some(path) = arg.strip_prefix("-c") {
+            if !path.is_empty() {
+                return path.to_string();
+            }
+        }
+    }
+    "config.toml".to_string()
+}
+
 fn main() {
-    if std::env::args().any(|a| a == "--native") {
-        otp_host::native::run_native_loop();
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--native") {
+        let config_path = config_path_from_args(&args);
+        let cfg = match Config::load(&config_path) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("config error: {e}");
+                std::process::exit(2);
+            }
+        };
+        otp_host::native::run_native_loop(&cfg);
         return;
     }
 
     let cli = otp_host::cli::Cli::parse();
 
-    let cfg = match Config::load() {
+    let cfg = match Config::load(&cli.config) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("config error: {e}");

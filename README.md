@@ -24,6 +24,16 @@ HTTP pages are excluded.
 The TLA+ spec in `docs/tla/OTPAgent.tla` models the retrieval lifecycle and 11 invariants —
 run `./scripts/tlc.sh` to verify.
 
+## Configuration
+
+Pass the config file explicitly with `--config` / `-c`:
+
+```shell
+otp-agent-host --config /absolute/path/to/config.toml get --domain example.com
+```
+
+Paths inside the config are used literally. Use absolute paths.
+
 ## Full Disk Access
 
 1. Open **System Settings → Privacy & Security → Full Disk Access**.

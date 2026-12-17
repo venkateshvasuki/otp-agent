@@ -92,8 +92,8 @@ pub struct RetrievalMeta {
 
 /// Read the current status document.  Returns a default-constructed
 /// (all `None`) document when the file is absent or unreadable.
-pub fn read() -> StatusDoc {
-    read_at(&status_path())
+pub fn read(status_path: &str) -> StatusDoc {
+    read_at(Path::new(status_path))
 }
 
 /// Read the status document at `path`; a missing file is normal on first
@@ -120,8 +120,8 @@ fn read_at(path: &Path) -> StatusDoc {
 
 /// Write the tray-owned access block into the status file via
 /// read-merge-write under a unique temp file name.
-pub fn write_access(block: &AccessBlock) {
-    write_access_at(block, &status_path());
+pub fn write_access(block: &AccessBlock, status_path: &str) {
+    write_access_at(block, Path::new(status_path));
 }
 
 /// Read-merge-write `block` into the file at `path`.  Only the `access`
@@ -195,7 +195,7 @@ pub fn probe_messages(db_path: &str) -> AccessState {
 
 /// Probe access to the Mail store directory.
 pub fn probe_mail(mail_root: &str) -> AccessState {
-    let path = expand_path(mail_root);
+    let path = PathBuf::from(mail_root);
     if !path.is_dir() {
         return AccessState::Unavailable;
     }
@@ -208,7 +208,7 @@ pub fn probe_mail(mail_root: &str) -> AccessState {
 }
 
 fn probe_file(raw: &str) -> AccessState {
-    let path = expand_path(raw);
+    let path = PathBuf::from(raw);
     if !path.exists() {
         return AccessState::Unavailable;
     }
@@ -217,24 +217,6 @@ fn probe_file(raw: &str) -> AccessState {
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => AccessState::Denied,
         Err(_) => AccessState::Unavailable,
     }
-}
-
-pub(crate) fn expand_path(path: &str) -> PathBuf {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home).join(rest);
-        }
-    }
-    PathBuf::from(path)
-}
-
-fn status_path() -> PathBuf {
-    status_path_for(&std::env::var("HOME").unwrap_or_default())
-}
-
-/// The status file path under a given home directory (test seam).
-fn status_path_for(home: &str) -> PathBuf {
-    PathBuf::from(home).join(".config/otp-agent/status.json")
 }
 
 fn temp_path(dir: &Path) -> PathBuf {
@@ -346,7 +328,7 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("menubar_corrupt_test_{}_{}", process::id(), id));
         fs::create_dir_all(&dir).unwrap();
-        let path = status_path_for(&dir.to_string_lossy());
+        let path = dir.join("status.json");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "not json {{{").unwrap();
 
@@ -364,7 +346,7 @@ mod tests {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("menubar_merge_test_{}_{}", process::id(), id));
-        let path = status_path_for(&dir.to_string_lossy());
+        let path = dir.join("status.json");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
 
         // Seed a document written by another component (the host, later).

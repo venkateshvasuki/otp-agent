@@ -25,14 +25,14 @@ pub enum RegistryView {
     Error(String),
 }
 
-/// Load the registry view from `raw_path` (which may start with `~/`).
+/// Load the registry view from the configured path.
 ///
 /// The engine's own loader validates the file first, so the menu can never
 /// show a registry that `otp-core` would reject (fail closed).  The raw
 /// text is then read once more for display so aliases appear as the user
 /// wrote them.
 pub fn load(raw_path: &str, cfg: &Config) -> RegistryView {
-    let path = crate::status::expand_path(raw_path);
+    let path = std::path::PathBuf::from(raw_path);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return RegistryView::None,

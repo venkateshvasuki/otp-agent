@@ -45,6 +45,16 @@ fn map_trusted_error(e: TrustedFileError) -> OtpError {
 #[derive(Debug, Parser)]
 #[command(name = "otp-host", version, about = "Local-first OTP retrieval agent")]
 pub struct Cli {
+    /// Path to the config file. Paths in the file are used literally.
+    #[arg(
+        short,
+        long,
+        global = true,
+        value_name = "PATH",
+        default_value = "config.toml"
+    )]
+    pub config: String,
+
     /// The parsed subcommand.
     #[command(subcommand)]
     pub command: Command,
@@ -140,43 +150,50 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         return RetrievalOutcome::failure(OtpError::InvalidDomain);
     }
 
-    let registry_path = expand_path(
-        args.registry
-            .as_deref()
-            .unwrap_or(&cfg.default_registry_path),
-    );
+    let registry_path = args
+        .registry
+        .as_deref()
+        .unwrap_or(&cfg.default_registry_path);
 
-    let registry = match load_registry_file(&registry_path, cfg) {
+    let registry = match load_registry_file(registry_path, cfg) {
         Ok(r) => r,
         Err(e) => return RetrievalOutcome::failure(e),
     };
 
-    let token_path = expand_path(
-        args.gmail_token
-            .as_deref()
-            .unwrap_or(&cfg.default_gmail_token_path),
-    );
+    let token_path = args
+        .gmail_token
+        .as_deref()
+        .unwrap_or(&cfg.default_gmail_token_path);
 
     let readers: Vec<Box<dyn SourceReader>> = match args.source {
         SourceFilter::Messages => {
-            let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
-            vec![Box::new(MessagesReader::new(db, cfg.clone()))]
+            let db = args.db_path.as_deref().unwrap_or(&cfg.default_db_path);
+            vec![Box::new(MessagesReader::new(db.to_string(), cfg.clone()))]
         }
         SourceFilter::Mail => {
-            let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
-            vec![Box::new(MailReader::new(mail, cfg.mail_max_message_bytes))]
+            let mail = args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path);
+            vec![Box::new(MailReader::new(
+                mail.to_string(),
+                cfg.mail_max_message_bytes,
+            ))]
         }
         SourceFilter::Gmail => {
-            vec![Box::new(GmailReader::new(token_path, cfg.clone()))]
+            vec![Box::new(GmailReader::new(
+                token_path.to_string(),
+                cfg.clone(),
+            ))]
         }
         SourceFilter::All => {
-            let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
-            let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
+            let db = args.db_path.as_deref().unwrap_or(&cfg.default_db_path);
+            let mail = args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path);
             vec![
-                Box::new(MessagesReader::new(db, cfg.clone())) as Box<dyn SourceReader>,
-                Box::new(MailReader::new(mail, cfg.mail_max_message_bytes))
+                Box::new(MessagesReader::new(db.to_string(), cfg.clone())) as Box<dyn SourceReader>,
+                Box::new(MailReader::new(
+                    mail.to_string(),
+                    cfg.mail_max_message_bytes,
+                )) as Box<dyn SourceReader>,
+                Box::new(GmailReader::new(token_path.to_string(), cfg.clone()))
                     as Box<dyn SourceReader>,
-                Box::new(GmailReader::new(token_path, cfg.clone())) as Box<dyn SourceReader>,
             ]
         }
     };
@@ -207,10 +224,10 @@ fn load_registry_file(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpErr
 /// Execute the `registry validate` command: load and validate a registry file,
 /// printing errors with line numbers to stderr.
 pub fn execute_validate(args: &ValidateArgs, cfg: &Config) -> Result<(), String> {
-    let path = expand_path(&args.path);
+    let path = &args.path;
 
-    let toml_str = read_trusted_file(&path, cfg.registry_max_bytes)
-        .map_err(|e| format!("cannot read {}: {e}", path))?;
+    let toml_str = read_trusted_file(path, cfg.registry_max_bytes)
+        .map_err(|e| format!("cannot read {path}: {e}"))?;
 
     match DomainRegistry::load(&toml_str, cfg) {
         Ok(reg) => {
@@ -220,23 +237,6 @@ pub fn execute_validate(args: &ValidateArgs, cfg: &Config) -> Result<(), String>
         }
         Err(e) => Err(e.to_string()),
     }
-}
-
-/// Expand a leading `~/` to the user's home directory.
-fn expand_path(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return home + "/" + rest;
-        }
-    }
-    if path.starts_with('~') {
-        if let Ok(home) = std::env::var("HOME") {
-            if let Some(rest) = path.strip_prefix('~') {
-                return home + rest;
-            }
-        }
-    }
-    path.to_string()
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 
 //! TOML configuration with committed defaults and optional user override.
 
+use rustix::process::geteuid;
 use serde::Deserialize;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -46,7 +47,7 @@ pub fn read_trusted_file(path: &str, max_bytes: u64) -> Result<String, TrustedFi
     if !meta.is_file() {
         return Err(TrustedFileError::Unsafe);
     }
-    let owner_uid = current_owner_uid().ok_or(TrustedFileError::Unsafe)?;
+    let owner_uid = geteuid().as_raw();
     check_trusted_meta(&meta, owner_uid, max_bytes)?;
 
     let file = std::fs::File::open(path).map_err(|e| match e.kind() {
@@ -64,11 +65,6 @@ pub fn read_trusted_file(path: &str, max_bytes: u64) -> Result<String, TrustedFi
         return Err(TrustedFileError::TooLarge);
     }
     Ok(text)
-}
-
-fn current_owner_uid() -> Option<u32> {
-    let home = std::env::var("HOME").ok()?;
-    std::fs::metadata(home).ok().map(|m| m.uid())
 }
 
 fn check_trusted_meta(
@@ -250,129 +246,14 @@ impl Config {
         toml::from_str(COMMITTED_CONFIG).expect("committed config.toml must parse at compile time")
     }
 
-    /// Load config: committed defaults merged with optional user override.
+    /// Load config from the path passed on the command line.
     ///
-    /// Reads `$HOME/.config/otp-agent/config.toml` when it exists and merges
-    /// field-by-field on top of the committed defaults.  Returns an error
-    /// when the user file is present but malformed TOML.
-    pub fn load() -> Result<Self, ConfigError> {
-        let home = std::env::var("HOME").unwrap_or_default();
-        Self::load_with_home(&home)
-    }
-
-    /// Load config from an explicit home directory path.
-    ///
-    /// Reads `{home}/.config/otp-agent/config.toml` when it exists.
-    pub fn load_with_home(home: &str) -> Result<Self, ConfigError> {
-        let mut cfg = Self::default();
-
-        let user_path = user_config_path_for(home);
-        match read_trusted_file(&user_path, cfg.config_max_bytes) {
-            Ok(user_toml) => {
-                let user_cfg: Config = toml::from_str(&user_toml)
-                    .map_err(|e| ConfigError::Malformed(format!("{}: {e}", user_path)))?;
-                merge(&mut cfg, user_cfg);
-            }
-            Err(TrustedFileError::NotFound) => {}
-            Err(e) => return Err(ConfigError::Io(format!("{}: {e}", user_path))),
-        }
-
-        Ok(cfg)
-    }
-}
-
-fn user_config_path_for(home: &str) -> String {
-    format!("{home}/.config/otp-agent/config.toml")
-}
-
-/// Merge `user` fields into `base`: user values win when present.
-fn merge(base: &mut Config, user: Config) {
-    if !user.otp_keywords.is_empty() {
-        base.otp_keywords = user.otp_keywords;
-    }
-    if !user.non_otp_terms.is_empty() {
-        base.non_otp_terms = user.non_otp_terms;
-    }
-    if !user.non_otp_types.is_empty() {
-        base.non_otp_types = user.non_otp_types;
-    }
-    if !user.currency_symbols.is_empty() {
-        base.currency_symbols = user.currency_symbols;
-    }
-    if !user.currency_codes.is_empty() {
-        base.currency_codes = user.currency_codes;
-    }
-    if user.context_window_bytes != 0 {
-        base.context_window_bytes = user.context_window_bytes;
-    }
-    if !user.broad_aliases.is_empty() {
-        base.broad_aliases = user.broad_aliases;
-    }
-    if user.messages_limit != 0 {
-        base.messages_limit = user.messages_limit;
-    }
-    if user.ns_threshold != 0 {
-        base.ns_threshold = user.ns_threshold;
-    }
-    if user.max_frame_size != 0 {
-        base.max_frame_size = user.max_frame_size;
-    }
-    if user.native_timeout_ms != 0 {
-        base.native_timeout_ms = user.native_timeout_ms;
-    }
-    if user.extension_wait_seconds != 0 {
-        base.extension_wait_seconds = user.extension_wait_seconds;
-    }
-    if user.server_max_age_seconds != 0 {
-        base.server_max_age_seconds = user.server_max_age_seconds;
-    }
-    if user.server_max_wait_seconds != 0 {
-        base.server_max_wait_seconds = user.server_max_wait_seconds;
-    }
-    if user.status_stale_seconds != 0 {
-        base.status_stale_seconds = user.status_stale_seconds;
-    }
-    if user.menubar_refresh_secs != 0 {
-        base.menubar_refresh_secs = user.menubar_refresh_secs;
-    }
-    if user.gmail_timeout_secs != 0 {
-        base.gmail_timeout_secs = user.gmail_timeout_secs;
-    }
-    if user.gmail_max_body_bytes != 0 {
-        base.gmail_max_body_bytes = user.gmail_max_body_bytes;
-    }
-    if user.mail_max_message_bytes != 0 {
-        base.mail_max_message_bytes = user.mail_max_message_bytes;
-    }
-    if user.config_max_bytes != 0 {
-        base.config_max_bytes = user.config_max_bytes;
-    }
-    if user.registry_max_bytes != 0 {
-        base.registry_max_bytes = user.registry_max_bytes;
-    }
-    if user.gmail_token_max_bytes != 0 {
-        base.gmail_token_max_bytes = user.gmail_token_max_bytes;
-    }
-    if user.retry_initial_backoff_secs != 0 {
-        base.retry_initial_backoff_secs = user.retry_initial_backoff_secs;
-    }
-    if user.default_max_age_seconds != 0 {
-        base.default_max_age_seconds = user.default_max_age_seconds;
-    }
-    if !user.default_db_path.is_empty() {
-        base.default_db_path = user.default_db_path;
-    }
-    if !user.default_mail_path.is_empty() {
-        base.default_mail_path = user.default_mail_path;
-    }
-    if !user.default_registry_path.is_empty() {
-        base.default_registry_path = user.default_registry_path;
-    }
-    if !user.default_gmail_token_path.is_empty() {
-        base.default_gmail_token_path = user.default_gmail_token_path;
-    }
-    if !user.default_status_path.is_empty() {
-        base.default_status_path = user.default_status_path;
+    /// The file is read and parsed as-is; values are not merged with
+    /// committed defaults. Paths in the file are used literally.
+    pub fn load(path: &str) -> Result<Self, ConfigError> {
+        let text = read_trusted_file(path, default_config_max_bytes())
+            .map_err(|e| ConfigError::Io(format!("{path}: {e}")))?;
+        toml::from_str(&text).map_err(|e| ConfigError::Malformed(format!("{path}: {e}")))
     }
 }
 

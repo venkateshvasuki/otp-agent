@@ -49,17 +49,10 @@ fn native_response(outcome: RetrievalOutcome, cfg: &Config) -> NativeResponse {
 }
 
 /// Runs the Native Messaging stdio loop (blocking).
-pub fn run_native_loop() {
-    let cfg = match Config::load() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("config error: {e}; using built-in defaults");
-            Config::default()
-        }
-    };
+pub fn run_native_loop(cfg: &Config) {
     let stdin = io::stdin();
     let stdout = io::stdout();
-    serve(&mut stdin.lock(), &mut stdout.lock(), &cfg);
+    serve(&mut stdin.lock(), &mut stdout.lock(), cfg);
 }
 
 /// Serve the Native Messaging protocol on generic reader/writer.
@@ -135,8 +128,8 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
         capped_req.wait_seconds = cfg.server_max_wait_seconds;
     }
 
-    let registry_path = expand_path(&cfg.default_registry_path);
-    let registry = match load_registry(&registry_path, cfg) {
+    let registry_path = &cfg.default_registry_path;
+    let registry = match load_registry(registry_path, cfg) {
         Ok(r) => r,
         Err(e) => {
             eprintln!(
@@ -227,13 +220,16 @@ fn is_retryable(outcome: &RetrievalOutcome) -> bool {
 }
 
 fn build_readers(cfg: &Config) -> Vec<Box<dyn SourceReader>> {
-    let db_path = expand_path(&cfg.default_db_path);
-    let mail_path = expand_path(&cfg.default_mail_path);
-    let token_path = expand_path(&cfg.default_gmail_token_path);
+    let db_path = &cfg.default_db_path;
+    let mail_path = &cfg.default_mail_path;
+    let token_path = &cfg.default_gmail_token_path;
     vec![
-        Box::new(MessagesReader::new(db_path, cfg.clone())) as Box<dyn SourceReader>,
-        Box::new(MailReader::new(mail_path, cfg.mail_max_message_bytes)) as Box<dyn SourceReader>,
-        Box::new(GmailReader::new(token_path, cfg.clone())) as Box<dyn SourceReader>,
+        Box::new(MessagesReader::new(db_path.to_string(), cfg.clone())) as Box<dyn SourceReader>,
+        Box::new(MailReader::new(
+            mail_path.to_string(),
+            cfg.mail_max_message_bytes,
+        )) as Box<dyn SourceReader>,
+        Box::new(GmailReader::new(token_path.to_string(), cfg.clone())) as Box<dyn SourceReader>,
     ]
 }
 
@@ -246,23 +242,6 @@ fn load_registry(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpError> {
         }
     })?;
     DomainRegistry::load(&toml_str, cfg).map_err(|_| OtpError::InvalidRequest)
-}
-
-/// Expand a leading `~/` to the user's home directory.
-fn expand_path(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return home + "/" + rest;
-        }
-    }
-    if path.starts_with('~') {
-        if let Ok(home) = std::env::var("HOME") {
-            if let Some(rest) = path.strip_prefix('~') {
-                return home + rest;
-            }
-        }
-    }
-    path.to_string()
 }
 
 #[cfg(test)]
