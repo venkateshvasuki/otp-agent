@@ -11,6 +11,7 @@ use otp_core::config::{read_trusted_file, Config};
 use otp_core::engine::SourceReader;
 use otp_core::error::OtpError;
 use otp_core::types::{RawMessage, Source, TimeWindow};
+use std::path::Path;
 
 use crate::mail_identity;
 use crate::mime;
@@ -131,7 +132,8 @@ impl SourceReader for GmailReader {
 // ── Query pipeline ─────────────────────────────────────────────────
 
 fn read_token(path: &str, max_bytes: u64) -> Result<String, OtpError> {
-    let token = read_trusted_file(path, max_bytes).map_err(|_| OtpError::AccessDenied)?;
+    let token =
+        read_trusted_file(Path::new(path), max_bytes).map_err(|_| OtpError::AccessDenied)?;
     let token = token.trim().to_string();
     if token.is_empty() {
         return Err(OtpError::AccessDenied);

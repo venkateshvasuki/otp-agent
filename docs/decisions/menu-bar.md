@@ -16,8 +16,9 @@ sets the guiding constraint: keep the system small.
 
 1. **Stack: a Rust tray app**, built in this workspace as a new binary crate
    alongside `otp-core`/`otp-readers`/`otp-host`.
-2. **Status transport: a status file.** Status is a small JSON document at
-   `~/.config/otp-agent/status.json`, written atomically (write a uniquely
+2. **Status transport: a status file.** Status is a small JSON document at the
+   configured `default_status_path` (originally `~/.config/otp-agent/status.json`),
+   written atomically (write a uniquely
    named temp file in the same directory, then rename), created with mode
    `0600`, and read by the tray app on its refresh tick.
 3. **Writers and field ownership.** The tray app probes source access itself

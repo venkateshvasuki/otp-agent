@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
-//! TOML configuration with committed defaults and optional user override.
+//! Complete TOML configuration loaded from the CLI-provided config file.
 
+use rustix::process::geteuid;
 use serde::Deserialize;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 
 /// Default string value for the committed config path.
 const COMMITTED_CONFIG: &str = include_str!("../../../config.toml");
@@ -37,7 +39,7 @@ impl std::fmt::Display for TrustedFileError {
 }
 
 /// Read a user-owned local trust file with ownership, mode and size checks.
-pub fn read_trusted_file(path: &str, max_bytes: u64) -> Result<String, TrustedFileError> {
+pub fn read_trusted_file(path: &Path, max_bytes: u64) -> Result<String, TrustedFileError> {
     let meta = std::fs::metadata(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => TrustedFileError::NotFound,
         std::io::ErrorKind::PermissionDenied => TrustedFileError::PermissionDenied,
@@ -46,7 +48,7 @@ pub fn read_trusted_file(path: &str, max_bytes: u64) -> Result<String, TrustedFi
     if !meta.is_file() {
         return Err(TrustedFileError::Unsafe);
     }
-    let owner_uid = current_owner_uid().ok_or(TrustedFileError::Unsafe)?;
+    let owner_uid = geteuid().as_raw();
     check_trusted_meta(&meta, owner_uid, max_bytes)?;
 
     let file = std::fs::File::open(path).map_err(|e| match e.kind() {
@@ -66,11 +68,6 @@ pub fn read_trusted_file(path: &str, max_bytes: u64) -> Result<String, TrustedFi
     Ok(text)
 }
 
-fn current_owner_uid() -> Option<u32> {
-    let home = std::env::var("HOME").ok()?;
-    std::fs::metadata(home).ok().map(|m| m.uid())
-}
-
 fn check_trusted_meta(
     meta: &std::fs::Metadata,
     owner_uid: u32,
@@ -88,155 +85,87 @@ fn check_trusted_meta(
     Ok(())
 }
 
-/// Fully resolved OTP agent configuration.
+/// Complete OTP agent configuration.
 ///
-/// Every field has a committed default in `config.toml`; the user override
-/// file replaces fields it sets.  Behavior, keys and semantics are
-/// design-stable: only docs may change here without a design decision.
+/// The config file passed with `--config` must contain every field.
+/// `home_dir` expands the `~/` prefix in the other configured paths;
+/// no environment variable is read.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// User's home directory, read from config and used for `~/` paths.
+    pub home_dir: String,
     /// Substrings that mark a message as likely to contain an OTP.
-    #[serde(default)]
     pub otp_keywords: Vec<String>,
     /// Substrings that disqualify a candidate line.
-    #[serde(default)]
     pub non_otp_terms: Vec<String>,
     /// 2FA context markers that disqualify a candidate line.
-    #[serde(default)]
     pub non_otp_types: Vec<String>,
     /// Currency symbols stripped before number extraction.
-    #[serde(default)]
     pub currency_symbols: Vec<String>,
     /// Currency codes stripped before number extraction.
-    #[serde(default)]
     pub currency_codes: Vec<String>,
     /// Bytes of context kept around a candidate line.
-    #[serde(default)]
     pub context_window_bytes: usize,
     /// Sender aliases too broad to match a domain alone.
-    #[serde(default)]
     pub broad_aliases: Vec<String>,
     /// Maximum chat.db rows read per query.
-    #[serde(default)]
     pub messages_limit: i64,
     /// Seconds-vs-nanoseconds magnitude threshold for timestamp repair.
-    #[serde(default)]
     pub ns_threshold: i64,
     /// Maximum Native Messaging frame size, in bytes.
-    #[serde(default)]
     pub max_frame_size: u32,
     /// Native Messaging read/write deadline, in milliseconds.
-    #[serde(default = "default_native_timeout_ms")]
     pub native_timeout_ms: u64,
-    #[serde(default = "default_extension_wait_seconds")]
+    /// Extension-facing wait window, in seconds.
     pub extension_wait_seconds: u64,
     /// Upper bound on any retrieval's max age, in seconds.
-    #[serde(default = "default_server_max_age_seconds")]
     pub server_max_age_seconds: u64,
     /// Upper bound on any retrieval's wait window, in seconds.
-    #[serde(default = "default_server_max_wait_seconds")]
     pub server_max_wait_seconds: u64,
     /// Status-file age at which menu entries become "unknown", in seconds.
-    #[serde(default = "default_status_stale_seconds")]
     pub status_stale_seconds: u64,
     /// Menu-bar probe refresh interval, in seconds.
-    #[serde(default = "default_menubar_refresh_secs")]
     pub menubar_refresh_secs: u64,
     /// Gmail API request deadline, in seconds.
-    #[serde(default = "default_gmail_timeout_secs")]
     pub gmail_timeout_secs: u64,
     /// Maximum Gmail message body size accepted, in bytes.
-    #[serde(default = "default_gmail_max_body_bytes")]
     pub gmail_max_body_bytes: u64,
     /// Maximum `.emlx` message size accepted, in bytes.
-    #[serde(default = "default_mail_max_message_bytes")]
     pub mail_max_message_bytes: u64,
-    /// Maximum user config file size accepted, in bytes.
-    #[serde(default = "default_config_max_bytes")]
+    /// Maximum config file size accepted, in bytes.
     pub config_max_bytes: u64,
     /// Maximum domain registry file size accepted, in bytes.
-    #[serde(default = "default_registry_max_bytes")]
     pub registry_max_bytes: u64,
     /// Maximum Gmail OAuth token file size accepted, in bytes.
-    #[serde(default = "default_gmail_token_max_bytes")]
     pub gmail_token_max_bytes: u64,
     /// First retry backoff step, in seconds.
-    #[serde(default = "default_retry_initial_backoff_secs")]
     pub retry_initial_backoff_secs: u64,
     /// Default max message age when a request omits one, in seconds.
-    #[serde(default = "default_default_max_age_seconds")]
     pub default_max_age_seconds: u64,
     /// chat.db path used when a caller does not pass one.
-    #[serde(default)]
     pub default_db_path: String,
     /// Mail store root used when a caller does not pass one.
-    #[serde(default)]
     pub default_mail_path: String,
     /// Domain registry path used when a caller does not pass one.
-    #[serde(default)]
     pub default_registry_path: String,
     /// Gmail OAuth token path used when a caller does not pass one.
-    #[serde(default)]
     pub default_gmail_token_path: String,
-    #[serde(default)]
+    /// Status file path used by the host and menu-bar app.
     pub default_status_path: String,
 }
 
-fn default_native_timeout_ms() -> u64 {
-    30_000
-}
-
-fn default_extension_wait_seconds() -> u64 {
-    15
-}
-
-fn default_server_max_age_seconds() -> u64 {
-    86_400
-}
-
-fn default_status_stale_seconds() -> u64 {
-    30
-}
-
-fn default_menubar_refresh_secs() -> u64 {
-    3
-}
-
-fn default_gmail_timeout_secs() -> u64 {
-    10
-}
-
-fn default_gmail_max_body_bytes() -> u64 {
-    10 * 1024 * 1024
-}
-
-fn default_mail_max_message_bytes() -> u64 {
-    10 * 1024 * 1024
-}
-
-fn default_config_max_bytes() -> u64 {
-    1_048_576
-}
-
-fn default_registry_max_bytes() -> u64 {
-    1_048_576
-}
-
-fn default_gmail_token_max_bytes() -> u64 {
-    4_096
-}
-
-fn default_retry_initial_backoff_secs() -> u64 {
-    1
-}
-
-fn default_default_max_age_seconds() -> u64 {
-    180
-}
-
-fn default_server_max_wait_seconds() -> u64 {
-    300
+impl Config {
+    /// Resolve a configured path, expanding `~/` with `home_dir`.
+    pub fn resolve_path(&self, path: &str) -> PathBuf {
+        if path == "~" {
+            return PathBuf::from(&self.home_dir);
+        }
+        match path.strip_prefix("~/") {
+            Some(rest) => PathBuf::from(&self.home_dir).join(rest),
+            None => PathBuf::from(path),
+        }
+    }
 }
 
 impl Config {
@@ -247,139 +176,34 @@ impl Config {
     #[allow(clippy::should_implement_trait)]
     #[allow(clippy::expect_used)]
     pub fn default() -> Self {
-        toml::from_str(COMMITTED_CONFIG).expect("committed config.toml must parse at compile time")
+        toml::from_str(COMMITTED_CONFIG).expect("committed config.toml must parse")
     }
 
-    /// Load config: committed defaults merged with optional user override.
+    /// Load config from the path passed on the command line.
     ///
-    /// Reads `$HOME/.config/otp-agent/config.toml` when it exists and merges
-    /// field-by-field on top of the committed defaults.  Returns an error
-    /// when the user file is present but malformed TOML.
-    pub fn load() -> Result<Self, ConfigError> {
-        let home = std::env::var("HOME").unwrap_or_default();
-        Self::load_with_home(&home)
-    }
+    /// The file is read and parsed as-is; no field merge is performed.
+    /// `~/` in configured paths is expanded with the config's `home_dir`.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let text = read_trusted_file(path, Config::default().config_max_bytes)
+            .map_err(|e| ConfigError::Io(format!("{}: {e}", path.display())))?;
+        let cfg: Config = toml::from_str(&text)
+            .map_err(|e| ConfigError::Malformed(format!("{}: {e}", path.display())))?;
 
-    /// Load config from an explicit home directory path.
-    ///
-    /// Reads `{home}/.config/otp-agent/config.toml` when it exists.
-    pub fn load_with_home(home: &str) -> Result<Self, ConfigError> {
-        let mut cfg = Self::default();
-
-        let user_path = user_config_path_for(home);
-        match read_trusted_file(&user_path, cfg.config_max_bytes) {
-            Ok(user_toml) => {
-                let user_cfg: Config = toml::from_str(&user_toml)
-                    .map_err(|e| ConfigError::Malformed(format!("{}: {e}", user_path)))?;
-                merge(&mut cfg, user_cfg);
-            }
-            Err(TrustedFileError::NotFound) => {}
-            Err(e) => return Err(ConfigError::Io(format!("{}: {e}", user_path))),
+        if cfg.home_dir.is_empty() || !PathBuf::from(&cfg.home_dir).is_absolute() {
+            return Err(ConfigError::Malformed(format!(
+                "{}: home_dir must be an absolute path",
+                path.display()
+            )));
         }
 
         Ok(cfg)
     }
 }
 
-fn user_config_path_for(home: &str) -> String {
-    format!("{home}/.config/otp-agent/config.toml")
-}
-
-/// Merge `user` fields into `base`: user values win when present.
-fn merge(base: &mut Config, user: Config) {
-    if !user.otp_keywords.is_empty() {
-        base.otp_keywords = user.otp_keywords;
-    }
-    if !user.non_otp_terms.is_empty() {
-        base.non_otp_terms = user.non_otp_terms;
-    }
-    if !user.non_otp_types.is_empty() {
-        base.non_otp_types = user.non_otp_types;
-    }
-    if !user.currency_symbols.is_empty() {
-        base.currency_symbols = user.currency_symbols;
-    }
-    if !user.currency_codes.is_empty() {
-        base.currency_codes = user.currency_codes;
-    }
-    if user.context_window_bytes != 0 {
-        base.context_window_bytes = user.context_window_bytes;
-    }
-    if !user.broad_aliases.is_empty() {
-        base.broad_aliases = user.broad_aliases;
-    }
-    if user.messages_limit != 0 {
-        base.messages_limit = user.messages_limit;
-    }
-    if user.ns_threshold != 0 {
-        base.ns_threshold = user.ns_threshold;
-    }
-    if user.max_frame_size != 0 {
-        base.max_frame_size = user.max_frame_size;
-    }
-    if user.native_timeout_ms != 0 {
-        base.native_timeout_ms = user.native_timeout_ms;
-    }
-    if user.extension_wait_seconds != 0 {
-        base.extension_wait_seconds = user.extension_wait_seconds;
-    }
-    if user.server_max_age_seconds != 0 {
-        base.server_max_age_seconds = user.server_max_age_seconds;
-    }
-    if user.server_max_wait_seconds != 0 {
-        base.server_max_wait_seconds = user.server_max_wait_seconds;
-    }
-    if user.status_stale_seconds != 0 {
-        base.status_stale_seconds = user.status_stale_seconds;
-    }
-    if user.menubar_refresh_secs != 0 {
-        base.menubar_refresh_secs = user.menubar_refresh_secs;
-    }
-    if user.gmail_timeout_secs != 0 {
-        base.gmail_timeout_secs = user.gmail_timeout_secs;
-    }
-    if user.gmail_max_body_bytes != 0 {
-        base.gmail_max_body_bytes = user.gmail_max_body_bytes;
-    }
-    if user.mail_max_message_bytes != 0 {
-        base.mail_max_message_bytes = user.mail_max_message_bytes;
-    }
-    if user.config_max_bytes != 0 {
-        base.config_max_bytes = user.config_max_bytes;
-    }
-    if user.registry_max_bytes != 0 {
-        base.registry_max_bytes = user.registry_max_bytes;
-    }
-    if user.gmail_token_max_bytes != 0 {
-        base.gmail_token_max_bytes = user.gmail_token_max_bytes;
-    }
-    if user.retry_initial_backoff_secs != 0 {
-        base.retry_initial_backoff_secs = user.retry_initial_backoff_secs;
-    }
-    if user.default_max_age_seconds != 0 {
-        base.default_max_age_seconds = user.default_max_age_seconds;
-    }
-    if !user.default_db_path.is_empty() {
-        base.default_db_path = user.default_db_path;
-    }
-    if !user.default_mail_path.is_empty() {
-        base.default_mail_path = user.default_mail_path;
-    }
-    if !user.default_registry_path.is_empty() {
-        base.default_registry_path = user.default_registry_path;
-    }
-    if !user.default_gmail_token_path.is_empty() {
-        base.default_gmail_token_path = user.default_gmail_token_path;
-    }
-    if !user.default_status_path.is_empty() {
-        base.default_status_path = user.default_status_path;
-    }
-}
-
 /// Errors that can occur while loading configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
-    /// A user-owned file could not be read (missing dir, permissions, size).
+    /// A config file could not be read, was unsafe, or was too large.
     Io(String),
     /// A user-owned file was present but not valid TOML.
     Malformed(String),

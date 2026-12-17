@@ -24,6 +24,23 @@ HTTP pages are excluded.
 The TLA+ spec in `docs/tla/OTPAgent.tla` models the retrieval lifecycle and 11 invariants —
 run `./scripts/tlc.sh` to verify.
 
+## Configuration
+
+All binaries read a complete TOML config file. Pass it explicitly with `--config` / `-c`
+(the host defaults to `./config.toml`; installed and menu-bar launches should always pass
+an absolute path):
+
+```shell
+otp-agent-host --config /absolute/path/to/config.toml get --domain example.com
+```
+
+Set `home_dir` to your actual home directory. Other configured paths may use `~/`; it is
+expanded with `home_dir` only — no environment variable is read.
+
+Existing `~/.config/otp-agent/config.toml` overrides are no longer read. Copy your values
+into a complete config file, then re-run `scripts/install-host.sh --config <path>` so Chrome's
+native-host wrapper embeds the new path.
+
 ## Full Disk Access
 
 1. Open **System Settings → Privacy & Security → Full Disk Access**.
@@ -42,11 +59,11 @@ and the configured domain-to-alias registry (read-only). The app never displays 
 ```shell
 # Build and run the menu-bar app
 cargo build -p otp-menubar
-./target/debug/otp-menubar
+./target/debug/otp-menubar --config /absolute/path/to/config.toml
 ```
 
 The tray app probes source access on each refresh tick and writes its probe results to
-`~/.config/otp-agent/status.json` (the status file). The native host writes
+`default_status_path` (the status file). The native host writes
 `host_last_seen_at` and per-retrieval metadata during each Chrome-initiated retrieval
 (future). The app derives agent running/stopped and Chrome connection state from
 `host_last_seen_at` freshness.
@@ -56,8 +73,8 @@ on every probe: `ok` when the token file exists and is readable, `unavailable` w
 it exists but cannot be read, `not configured` when it is absent. The derivation is
 config/file presence only — never a network probe.
 
-The configured domain aliases are listed at the bottom of the menu, read from the
-registry file (`~/.config/otp-agent/domains.toml` by default) on every refresh tick.
+The configured domain aliases are listed at the bottom of the menu, read from
+`default_registry_path` on every refresh tick.
 The registry is re-read from disk each time, so editing the file is reflected the next
 time the menu rebuilds — no cached copy. The menu never edits the registry; editing is
 a direct file change.
@@ -83,7 +100,7 @@ it to decide whether a message or email came from the right sender for a given w
 
 ### Format
 
-The registry is a TOML file (default `~/.config/otp-agent/domains.toml`).
+The registry is a TOML file named by `default_registry_path`.
 An example lives at `example.domains.toml`.
 
 ```toml
@@ -126,7 +143,7 @@ Validate a registry file before use:
 
 ```shell
 # The binary is built as otp-agent-host
-cargo run --bin otp-agent-host -- registry validate ~/.config/otp-agent/domains.toml
+cargo run --bin otp-agent-host -- --config /absolute/path/to/config.toml registry validate /absolute/path/to/domains.toml
 ```
 
 Load errors are reported with approximate line numbers.

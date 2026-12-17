@@ -1,17 +1,15 @@
 #![forbid(unsafe_code)]
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use otp_core::config::Config;
 
 fn main() {
-    if std::env::args().any(|a| a == "--native") {
-        otp_host::native::run_native_loop();
-        return;
-    }
+    let cli = match otp_host::cli::Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => e.exit(),
+    };
 
-    let cli = otp_host::cli::Cli::parse();
-
-    let cfg = match Config::load() {
+    let cfg = match Config::load(&cli.config) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("config error: {e}");
@@ -19,7 +17,17 @@ fn main() {
         }
     };
 
-    match cli.command {
+    if cli.native {
+        otp_host::native::run_native_loop(&cfg);
+        return;
+    }
+
+    let Some(command) = cli.command else {
+        let _ = otp_host::cli::Cli::command().print_help();
+        std::process::exit(2);
+    };
+
+    match command {
         otp_host::cli::Command::Get(args) => {
             if args.debug {
                 eprintln!(

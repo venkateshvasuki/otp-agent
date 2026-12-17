@@ -5,18 +5,8 @@
 use otp_core::types::RetrievalOutcome;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-/// Expand a leading `~/` to the user's home directory.
-fn expand_path(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return home + "/" + rest;
-        }
-    }
-    path.to_string()
-}
 
 fn now_epoch() -> i64 {
     SystemTime::now()
@@ -26,9 +16,8 @@ fn now_epoch() -> i64 {
 }
 
 /// Record host contact and, on a sourced outcome, retrieval metadata.
-pub fn record_retrieval(status_path: &str, domain: &str, outcome: &RetrievalOutcome) {
-    let path = PathBuf::from(expand_path(status_path));
-    let mut doc = read_doc(&path);
+pub fn record_retrieval(status_path: &Path, domain: &str, outcome: &RetrievalOutcome) {
+    let mut doc = read_doc(status_path);
     doc["host_last_seen_at"] = serde_json::json!(now_epoch());
     if let Some(source) = outcome.source {
         doc["last_retrieval"] = serde_json::json!({
@@ -39,7 +28,7 @@ pub fn record_retrieval(status_path: &str, domain: &str, outcome: &RetrievalOutc
             "at": now_epoch(),
         });
     }
-    atomic_write(&path, &doc.to_string());
+    atomic_write(status_path, &doc.to_string());
 }
 
 fn read_doc(path: &Path) -> serde_json::Value {
@@ -106,7 +95,7 @@ mod tests {
         std::fs::write(&path, seed.to_string()).unwrap();
 
         let outcome = RetrievalOutcome::success("654321".into(), Some(Source::Mail));
-        record_retrieval(path.to_str().unwrap(), "accounts.example.com", &outcome);
+        record_retrieval(&path, "accounts.example.com", &outcome);
 
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("654321"));

@@ -4,6 +4,7 @@
 
 use otp_core::config::Config;
 use otp_core::registry::DomainRegistry;
+use std::path::Path;
 
 /// One domain entry: hostname and its configured aliases.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,15 +26,14 @@ pub enum RegistryView {
     Error(String),
 }
 
-/// Load the registry view from `raw_path` (which may start with `~/`).
+/// Load the registry view from the configured path.
 ///
 /// The engine's own loader validates the file first, so the menu can never
 /// show a registry that `otp-core` would reject (fail closed).  The raw
 /// text is then read once more for display so aliases appear as the user
 /// wrote them.
-pub fn load(raw_path: &str, cfg: &Config) -> RegistryView {
-    let path = crate::status::expand_path(raw_path);
-    let text = match std::fs::read_to_string(&path) {
+pub fn load(path: &Path, cfg: &Config) -> RegistryView {
+    let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return RegistryView::None,
         Err(e) => return RegistryView::Error(format!("cannot read {}: {e}", path.display())),
@@ -116,14 +116,14 @@ mod tests {
 
     #[test]
     fn missing_file_is_none() {
-        let view = load("/nonexistent/domains.toml", &test_cfg());
+        let view = load(Path::new("/nonexistent/domains.toml"), &test_cfg());
         assert_eq!(view, RegistryView::None);
     }
 
     #[test]
     fn empty_table_is_none() {
         let t = Temp::new("empty", "[domains]\n");
-        let view = load(t.file.to_str().unwrap(), &test_cfg());
+        let view = load(&t.file, &test_cfg());
         assert_eq!(view, RegistryView::None);
     }
 
@@ -137,7 +137,7 @@ mod tests {
 "accounts.example.com" = ["Example Inc", "example.com"]
 "#,
         );
-        let view = load(t.file.to_str().unwrap(), &test_cfg());
+        let view = load(&t.file, &test_cfg());
         match view {
             RegistryView::Loaded(entries) => {
                 assert_eq!(entries.len(), 2);
@@ -155,21 +155,21 @@ mod tests {
     #[test]
     fn malformed_toml_is_error() {
         let t = Temp::new("bad", "not toml [[[");
-        let view = load(t.file.to_str().unwrap(), &test_cfg());
+        let view = load(&t.file, &test_cfg());
         assert!(matches!(view, RegistryView::Error(_)));
     }
 
     #[test]
     fn broad_alias_rejected_by_engine_is_error() {
         let t = Temp::new("broad", "[domains]\n\"x.com\" = [\"code\"]\n");
-        let view = load(t.file.to_str().unwrap(), &test_cfg());
+        let view = load(&t.file, &test_cfg());
         assert!(matches!(view, RegistryView::Error(_)));
     }
 
     #[test]
     fn non_array_value_is_error() {
         let t = Temp::new("nonarray", "[domains]\n\"x.com\" = \"oops\"\n");
-        let view = load(t.file.to_str().unwrap(), &test_cfg());
+        let view = load(&t.file, &test_cfg());
         assert!(matches!(view, RegistryView::Error(_)));
     }
 }

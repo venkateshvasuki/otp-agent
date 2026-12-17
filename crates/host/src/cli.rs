@@ -12,6 +12,7 @@ use otp_core::types::{Action, OtpRequest, RetrievalOutcome};
 use otp_readers::gmail::GmailReader;
 use otp_readers::mail::MailReader;
 use otp_readers::messages::MessagesReader;
+use std::path::{Path, PathBuf};
 use strum::{Display, EnumString};
 
 /// True when `domain` looks like a DNS hostname (no scheme, path or whitespace).
@@ -45,9 +46,28 @@ fn map_trusted_error(e: TrustedFileError) -> OtpError {
 #[derive(Debug, Parser)]
 #[command(name = "otp-host", version, about = "Local-first OTP retrieval agent")]
 pub struct Cli {
+    /// Absolute path to the config file; `~/` is not expanded.
+    /// Defaults to `./config.toml`; installed hosts pass an absolute path.
+    #[arg(
+        short,
+        long,
+        global = true,
+        value_name = "PATH",
+        default_value = "config.toml"
+    )]
+    pub config: PathBuf,
+
+    /// Run the Native Messaging stdio host.
+    #[arg(long)]
+    pub native: bool,
+
+    /// Chrome passes the origin; parsed only so native mode accepts Chrome argv.
+    #[arg(value_name = "ORIGIN")]
+    pub origin: Option<String>,
+
     /// The parsed subcommand.
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 /// CLI subcommands.
@@ -112,20 +132,19 @@ pub struct GetArgs {
     #[arg(long, value_name = "SECONDS")]
     pub max_age_seconds: Option<u64>,
 
-    /// Path to chat.db (defaults to the config value or ~/Library/Messages/chat.db).
+    /// Path to chat.db (defaults to the config value).
     #[arg(long, value_name = "PATH")]
     pub db_path: Option<String>,
 
-    /// Path to the Mail store root (defaults to the config value or ~/Library/Mail).
+    /// Path to the Mail store root (defaults to the config value).
     #[arg(long, value_name = "PATH")]
     pub mail_path: Option<String>,
 
-    /// Path to the Gmail OAuth token file (defaults to the configured
-    /// default_gmail_token_path).
+    /// Path to the Gmail OAuth token file (defaults to the config value).
     #[arg(long, value_name = "PATH")]
     pub gmail_token: Option<String>,
 
-    /// Path to the domain registry TOML file (defaults to the config value or ~/.config/otp-agent/domains.toml).
+    /// Path to the domain registry TOML file (defaults to the config value).
     #[arg(long, value_name = "PATH")]
     pub registry: Option<String>,
 
@@ -140,7 +159,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         return RetrievalOutcome::failure(OtpError::InvalidDomain);
     }
 
-    let registry_path = expand_path(
+    let registry_path = cfg.resolve_path(
         args.registry
             .as_deref()
             .unwrap_or(&cfg.default_registry_path),
@@ -151,7 +170,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
         Err(e) => return RetrievalOutcome::failure(e),
     };
 
-    let token_path = expand_path(
+    let token_path = cfg.resolve_path(
         args.gmail_token
             .as_deref()
             .unwrap_or(&cfg.default_gmail_token_path),
@@ -159,24 +178,43 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
 
     let readers: Vec<Box<dyn SourceReader>> = match args.source {
         SourceFilter::Messages => {
-            let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
-            vec![Box::new(MessagesReader::new(db, cfg.clone()))]
+            let db = cfg.resolve_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
+            vec![Box::new(MessagesReader::new(
+                db.to_string_lossy().into_owned(),
+                cfg.clone(),
+            ))]
         }
         SourceFilter::Mail => {
-            let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
-            vec![Box::new(MailReader::new(mail, cfg.mail_max_message_bytes))]
+            let mail =
+                cfg.resolve_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
+            vec![Box::new(MailReader::new(
+                mail.to_string_lossy().into_owned(),
+                cfg.mail_max_message_bytes,
+            ))]
         }
         SourceFilter::Gmail => {
-            vec![Box::new(GmailReader::new(token_path, cfg.clone()))]
+            vec![Box::new(GmailReader::new(
+                token_path.to_string_lossy().into_owned(),
+                cfg.clone(),
+            ))]
         }
         SourceFilter::All => {
-            let db = expand_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
-            let mail = expand_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
+            let db = cfg.resolve_path(args.db_path.as_deref().unwrap_or(&cfg.default_db_path));
+            let mail =
+                cfg.resolve_path(args.mail_path.as_deref().unwrap_or(&cfg.default_mail_path));
             vec![
-                Box::new(MessagesReader::new(db, cfg.clone())) as Box<dyn SourceReader>,
-                Box::new(MailReader::new(mail, cfg.mail_max_message_bytes))
-                    as Box<dyn SourceReader>,
-                Box::new(GmailReader::new(token_path, cfg.clone())) as Box<dyn SourceReader>,
+                Box::new(MessagesReader::new(
+                    db.to_string_lossy().into_owned(),
+                    cfg.clone(),
+                )) as Box<dyn SourceReader>,
+                Box::new(MailReader::new(
+                    mail.to_string_lossy().into_owned(),
+                    cfg.mail_max_message_bytes,
+                )) as Box<dyn SourceReader>,
+                Box::new(GmailReader::new(
+                    token_path.to_string_lossy().into_owned(),
+                    cfg.clone(),
+                )) as Box<dyn SourceReader>,
             ]
         }
     };
@@ -198,7 +236,7 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
 }
 
 /// Read and parse the registry file, mapping IO errors to catalog strings.
-fn load_registry_file(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpError> {
+fn load_registry_file(path: &Path, cfg: &Config) -> Result<DomainRegistry, OtpError> {
     let toml_str = read_trusted_file(path, cfg.registry_max_bytes).map_err(map_trusted_error)?;
 
     DomainRegistry::load(&toml_str, cfg).map_err(|_| OtpError::InvalidRequest)
@@ -207,36 +245,22 @@ fn load_registry_file(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpErr
 /// Execute the `registry validate` command: load and validate a registry file,
 /// printing errors with line numbers to stderr.
 pub fn execute_validate(args: &ValidateArgs, cfg: &Config) -> Result<(), String> {
-    let path = expand_path(&args.path);
+    let path = cfg.resolve_path(&args.path);
 
     let toml_str = read_trusted_file(&path, cfg.registry_max_bytes)
-        .map_err(|e| format!("cannot read {}: {e}", path))?;
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
 
     match DomainRegistry::load(&toml_str, cfg) {
         Ok(reg) => {
             let domain_count = reg.len();
-            eprintln!("registry at {path} is valid ({domain_count} domain(s))");
+            eprintln!(
+                "registry at {} is valid ({domain_count} domain(s))",
+                path.display()
+            );
             Ok(())
         }
         Err(e) => Err(e.to_string()),
     }
-}
-
-/// Expand a leading `~/` to the user's home directory.
-fn expand_path(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return home + "/" + rest;
-        }
-    }
-    if path.starts_with('~') {
-        if let Ok(home) = std::env::var("HOME") {
-            if let Some(rest) = path.strip_prefix('~') {
-                return home + rest;
-            }
-        }
-    }
-    path.to_string()
 }
 
 #[cfg(test)]
@@ -251,5 +275,54 @@ mod tests {
                 .expect("variant has a clap value");
             assert_eq!(variant.to_string(), possible.get_name());
         }
+    }
+
+    #[test]
+    fn native_cli_parses_config_before_origin() {
+        let args = Cli::try_parse_from([
+            "otp-agent-host",
+            "--config",
+            "/tmp/otp-config.toml",
+            "--native",
+            "chrome-extension://abcdef/",
+        ])
+        .expect("native args parse");
+        assert!(args.native);
+        assert_eq!(args.config, PathBuf::from("/tmp/otp-config.toml"));
+        assert_eq!(args.origin.as_deref(), Some("chrome-extension://abcdef/"));
+    }
+
+    #[test]
+    fn config_is_global_before_and_after_subcommand() {
+        let args = Cli::try_parse_from([
+            "otp-agent-host",
+            "--config",
+            "/tmp/first.toml",
+            "get",
+            "--domain",
+            "example.com",
+        ])
+        .expect("config before subcommand parses");
+        assert_eq!(args.config, PathBuf::from("/tmp/first.toml"));
+        assert!(args.origin.is_none());
+        assert!(matches!(args.command, Some(Command::Get(_))));
+
+        let args = Cli::try_parse_from([
+            "otp-agent-host",
+            "registry",
+            "validate",
+            "/tmp/domains.toml",
+            "-c",
+            "/tmp/second.toml",
+        ])
+        .expect("config after subcommand parses");
+        assert_eq!(args.config, PathBuf::from("/tmp/second.toml"));
+        assert!(args.origin.is_none());
+        assert!(matches!(
+            args.command,
+            Some(Command::Registry(RegistryArgs {
+                action: RegistryAction::Validate(_)
+            }))
+        ));
     }
 }
