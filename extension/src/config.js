@@ -1,6 +1,6 @@
 /** Built-in defaults for extension constants — used until the host sends config. */
-const DEFAULTS = Object.freeze({
-  non_otp_types: new Set([
+const DEFAULT_CONFIG = Object.freeze({
+  non_otp_types: Object.freeze([
     "password",
     "checkbox",
     "radio",
@@ -20,57 +20,57 @@ const DEFAULTS = Object.freeze({
   request_cooldown_ms: 5_000,
 });
 
-/** Mutable config, seeded from built-in defaults. */
-let _non_otp_types = new Set(DEFAULTS.non_otp_types);
-let _native_timeout_ms = DEFAULTS.native_timeout_ms;
-let _wait_seconds = DEFAULTS.wait_seconds;
-let _request_cooldown_ms = DEFAULTS.request_cooldown_ms;
+/** Immutable config snapshot cell; replaced whole on each host update. */
+const state = { current: DEFAULT_CONFIG };
+
+const isPositive = (value) => typeof value === "number" && value > 0;
 
 /**
  * Apply config from the native host.
  * Unknown or missing keys are ignored; existing values are kept.
- * @param {{ non_otp_types?: string[], native_timeout_ms?: number, wait_seconds?: number }} cfg
+ * @param {{ non_otp_types?: string[], native_timeout_ms?: number, wait_seconds?: number, request_cooldown_ms?: number }} cfg
  */
 export function applyHostConfig(cfg) {
   if (!cfg) return;
-  if (Array.isArray(cfg.non_otp_types) && cfg.non_otp_types.length > 0) {
-    _non_otp_types = new Set(cfg.non_otp_types.map((s) => s.toLowerCase()));
-  }
-  if (typeof cfg.native_timeout_ms === "number" && cfg.native_timeout_ms > 0) {
-    _native_timeout_ms = cfg.native_timeout_ms;
-  }
-  if (typeof cfg.wait_seconds === "number" && cfg.wait_seconds > 0) {
-    _wait_seconds = cfg.wait_seconds;
-  }
-  if (typeof cfg.request_cooldown_ms === "number" && cfg.request_cooldown_ms > 0) {
-    _request_cooldown_ms = cfg.request_cooldown_ms;
-  }
+  const current = state.current;
+  state.current = Object.freeze({
+    non_otp_types:
+      Array.isArray(cfg.non_otp_types) && cfg.non_otp_types.length > 0
+        ? Object.freeze(cfg.non_otp_types.map((s) => s.toLowerCase()))
+        : current.non_otp_types,
+    native_timeout_ms: isPositive(cfg.native_timeout_ms)
+      ? cfg.native_timeout_ms
+      : current.native_timeout_ms,
+    wait_seconds: isPositive(cfg.wait_seconds)
+      ? cfg.wait_seconds
+      : current.wait_seconds,
+    request_cooldown_ms: isPositive(cfg.request_cooldown_ms)
+      ? cfg.request_cooldown_ms
+      : current.request_cooldown_ms,
+  });
 }
 
 /** Current non-OTP input types (returns a copy). */
 export function nonOTPTypes() {
-  return new Set(_non_otp_types);
+  return new Set(state.current.non_otp_types);
 }
 
 /** Current native timeout in ms. */
 export function nativeTimeoutMs() {
-  return _native_timeout_ms;
+  return state.current.native_timeout_ms;
 }
 
 /** Current wait window in seconds. */
 export function waitSeconds() {
-  return _wait_seconds;
+  return state.current.wait_seconds;
 }
 
 /** Current request cooldown in ms. */
 export function requestCooldownMs() {
-  return _request_cooldown_ms;
+  return state.current.request_cooldown_ms;
 }
 
 /** Reset to built-in defaults (test-only). */
 export function _resetConfig() {
-  _non_otp_types = new Set(DEFAULTS.non_otp_types);
-  _native_timeout_ms = DEFAULTS.native_timeout_ms;
-  _wait_seconds = DEFAULTS.wait_seconds;
-  _request_cooldown_ms = DEFAULTS.request_cooldown_ms;
+  state.current = DEFAULT_CONFIG;
 }

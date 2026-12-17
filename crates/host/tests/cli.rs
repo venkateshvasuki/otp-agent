@@ -93,9 +93,11 @@ fn get_unknown_domain_returns_error_json() {
 
 #[test]
 fn get_gmail_source_without_token_returns_access_denied() {
-    let mut args = get_args("accounts.example.com");
-    args.source = SourceFilter::Gmail;
-    args.gmail_token = Some("/nonexistent/gmail-token".to_string());
+    let args = GetArgs {
+        source: SourceFilter::Gmail,
+        gmail_token: Some("/nonexistent/gmail-token".to_string()),
+        ..get_args("accounts.example.com")
+    };
     let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
@@ -142,8 +144,10 @@ fn world_writable_registry_is_rejected() {
     )
     .unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
-    let mut args = get_args("accounts.example.com");
-    args.registry = Some(path.to_string_lossy().to_string());
+    let args = GetArgs {
+        registry: Some(path.to_string_lossy().to_string()),
+        ..get_args("accounts.example.com")
+    };
     let outcome = execute_get(&args, &test_cfg());
     let _ = std::fs::remove_file(&path);
     assert!(!outcome.ok);
@@ -152,8 +156,10 @@ fn world_writable_registry_is_rejected() {
 
 #[test]
 fn get_missing_registry_returns_invalid_request() {
-    let mut args = get_args("accounts.example.com");
-    args.registry = Some("/nonexistent/path/registry.toml".to_string());
+    let args = GetArgs {
+        registry: Some("/nonexistent/path/registry.toml".to_string()),
+        ..get_args("accounts.example.com")
+    };
     let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
@@ -163,9 +169,11 @@ fn get_missing_registry_returns_invalid_request() {
 
 #[test]
 fn get_malformed_registry_returns_invalid_request() {
-    let mut args = get_args("accounts.example.com");
     // Point to something that exists but is not valid TOML — the chat.db fixture file.
-    args.registry = Some(messages_db_path());
+    let args = GetArgs {
+        registry: Some(messages_db_path()),
+        ..get_args("accounts.example.com")
+    };
     let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
@@ -175,8 +183,10 @@ fn get_malformed_registry_returns_invalid_request() {
 
 #[test]
 fn debug_flag_masks_code() {
-    let mut args = get_args("accounts.example.com");
-    args.debug = true;
+    let args = GetArgs {
+        debug: true,
+        ..get_args("accounts.example.com")
+    };
     let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
     assert!(outcome.ok);
@@ -207,9 +217,11 @@ fn outcome_json_never_includes_message_body() {
 
 #[test]
 fn get_source_all_fails_closed_when_sources_disagree() {
-    let mut args = get_args("accounts.example.com");
-    args.source = SourceFilter::All;
-    args.mail_path = Some(mail_store_path());
+    let args = GetArgs {
+        source: SourceFilter::All,
+        mail_path: Some(mail_store_path()),
+        ..get_args("accounts.example.com")
+    };
     let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
@@ -222,10 +234,12 @@ fn get_source_all_fails_closed_when_sources_disagree() {
 
 #[test]
 fn get_source_mail_returns_success() {
-    let mut args = get_args("accounts.example.com");
-    args.source = SourceFilter::Mail;
-    args.mail_path = Some(mail_store_path());
-    args.db_path = None;
+    let args = GetArgs {
+        source: SourceFilter::Mail,
+        mail_path: Some(mail_store_path()),
+        db_path: None,
+        ..get_args("accounts.example.com")
+    };
     let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
@@ -238,10 +252,12 @@ fn get_source_mail_returns_success() {
 
 #[test]
 fn get_source_mail_nonexistent_store_returns_error() {
-    let mut args = get_args("accounts.example.com");
-    args.source = SourceFilter::Mail;
-    args.mail_path = Some("/nonexistent/mail/store".to_string());
-    args.db_path = None;
+    let args = GetArgs {
+        source: SourceFilter::Mail,
+        mail_path: Some("/nonexistent/mail/store".to_string()),
+        db_path: None,
+        ..get_args("accounts.example.com")
+    };
     let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
@@ -253,9 +269,11 @@ fn get_source_mail_nonexistent_store_returns_error() {
 
 #[test]
 fn get_source_all_mail_unavailable_messages_succeeds() {
-    let mut args = get_args("accounts.example.com");
-    args.source = SourceFilter::All;
-    args.mail_path = Some("/nonexistent/mail/store".to_string());
+    let args = GetArgs {
+        source: SourceFilter::All,
+        mail_path: Some("/nonexistent/mail/store".to_string()),
+        ..get_args("accounts.example.com")
+    };
     let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 
@@ -267,10 +285,12 @@ fn get_source_all_mail_unavailable_messages_succeeds() {
 
 #[test]
 fn get_source_all_both_unavailable_returns_fail_closed() {
-    let mut args = get_args("accounts.example.com");
-    args.source = SourceFilter::All;
-    args.db_path = Some("/nonexistent/chat.db".to_string());
-    args.mail_path = Some("/nonexistent/mail/store".to_string());
+    let args = GetArgs {
+        source: SourceFilter::All,
+        db_path: Some("/nonexistent/chat.db".to_string()),
+        mail_path: Some("/nonexistent/mail/store".to_string()),
+        ..get_args("accounts.example.com")
+    };
     let cfg = test_cfg();
     let outcome = execute_get(&args, &cfg);
 

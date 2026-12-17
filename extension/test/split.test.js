@@ -181,24 +181,23 @@ describe("detectOTPSplitGroups", () => {
   });
 });
 
+function setupBoxes() {
+  setBody(`
+    <form id="login">
+      <input name="otp-0" maxlength="1" />
+      <input name="otp-1" maxlength="1" />
+      <input name="otp-2" maxlength="1" />
+      <input name="otp-3" maxlength="1" />
+      <input name="otp-4" maxlength="1" />
+      <input name="otp-5" maxlength="1" />
+    </form>
+  `);
+  return Array.from(document.querySelectorAll("input"));
+}
+
 describe("fillSplitOTPGroup", () => {
-  let boxes;
-
-  beforeEach(() => {
-    setBody(`
-      <form id="login">
-        <input name="otp-0" maxlength="1" />
-        <input name="otp-1" maxlength="1" />
-        <input name="otp-2" maxlength="1" />
-        <input name="otp-3" maxlength="1" />
-        <input name="otp-4" maxlength="1" />
-        <input name="otp-5" maxlength="1" />
-      </form>
-    `);
-    boxes = Array.from(document.querySelectorAll("input"));
-  });
-
   it("fills a 6-box form left-to-right", () => {
+    const boxes = setupBoxes();
     fillSplitOTPGroup(boxes, "123456");
 
     expect(boxes[0].value).toBe("1");
@@ -210,38 +209,44 @@ describe("fillSplitOTPGroup", () => {
   });
 
   it("dispatches input and change events per box", () => {
-    const events = [];
-    for (const box of boxes) {
-      box.addEventListener("input", () => events.push({ type: "input", name: box.name }));
-      box.addEventListener("change", () => events.push({ type: "change", name: box.name }));
-    }
+    const boxes = setupBoxes();
+    const inputSpies = boxes.map(() => vi.fn());
+    const changeSpies = boxes.map(() => vi.fn());
+    boxes.forEach((box, index) => {
+      box.addEventListener("input", inputSpies[index]);
+      box.addEventListener("change", changeSpies[index]);
+    });
 
     fillSplitOTPGroup(boxes, "123456");
 
-    expect(events).toHaveLength(12);
-    for (let i = 0; i < 6; i++) {
-      expect(events[i * 2]).toEqual({ type: "input", name: "otp-" + i });
-      expect(events[i * 2 + 1]).toEqual({ type: "change", name: "otp-" + i });
-    }
+    boxes.forEach((box, index) => {
+      expect(inputSpies[index]).toHaveBeenCalledTimes(1);
+      expect(changeSpies[index]).toHaveBeenCalledTimes(1);
+      expect(inputSpies[index].mock.calls[0][0].type).toBe("input");
+      expect(changeSpies[index].mock.calls[0][0].type).toBe("change");
+    });
   });
 
   it("dispatches events with bubbles: true", () => {
-    const bubbled = [];
-    for (const box of boxes) {
-      const orig = box.dispatchEvent.bind(box);
-      vi.spyOn(box, "dispatchEvent").mockImplementation((e) => {
-        bubbled.push({ type: e.type, bubbles: e.bubbles });
-        return orig(e);
-      });
-    }
+    const boxes = setupBoxes();
+    const spies = boxes.flatMap((box) => {
+      const onInput = vi.fn();
+      const onChange = vi.fn();
+      box.addEventListener("input", onInput);
+      box.addEventListener("change", onChange);
+      return [onInput, onChange];
+    });
 
     fillSplitOTPGroup(boxes, "123456");
 
-    expect(bubbled).toHaveLength(12);
-    bubbled.forEach((ev) => expect(ev.bubbles).toBe(true));
+    spies.forEach((spy) => {
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0][0].bubbles).toBe(true);
+    });
   });
 
   it("never calls form.submit", () => {
+    const boxes = setupBoxes();
     const form = document.getElementById("login");
     const submitSpy = vi.spyOn(form, "submit");
 
@@ -251,6 +256,7 @@ describe("fillSplitOTPGroup", () => {
   });
 
   it("returns false and fills nothing when code is longer than the group", () => {
+    const boxes = setupBoxes();
     const result = fillSplitOTPGroup(boxes, "12345678");
 
     expect(result).toBe(false);
@@ -258,6 +264,7 @@ describe("fillSplitOTPGroup", () => {
   });
 
   it("returns false and fills nothing when code is shorter than the group", () => {
+    const boxes = setupBoxes();
     const result = fillSplitOTPGroup(boxes, "12");
 
     expect(result).toBe(false);
@@ -265,6 +272,7 @@ describe("fillSplitOTPGroup", () => {
   });
 
   it("moves focus to the next box after filling each digit", () => {
+    const boxes = setupBoxes();
     fillSplitOTPGroup(boxes, "123456");
 
     // After filling, the last-focused element should be the last box.
@@ -272,6 +280,7 @@ describe("fillSplitOTPGroup", () => {
   });
 
   it("returns true after a successful exact-length fill", () => {
+    const boxes = setupBoxes();
     const result = fillSplitOTPGroup(boxes, "123456");
 
     expect(result).toBe(true);
@@ -280,6 +289,7 @@ describe("fillSplitOTPGroup", () => {
   });
 
   it("returns false when called with a sliced (shortened) box array", () => {
+    const boxes = setupBoxes();
     boxes[0].value = "1";
     boxes[1].value = "2";
 

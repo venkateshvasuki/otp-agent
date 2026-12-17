@@ -1,5 +1,5 @@
 mod common;
-use common::frame_cap;
+use common::{encode_frame, frame_cap};
 
 use std::fs;
 use std::io::{self, Read};
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use otp_core::config::Config;
 use otp_host::native;
-use otp_host::protocol::{read_frame, write_frame};
+use otp_host::protocol::read_frame;
 
 /// Reader that returns a single valid frame then EOF.
 struct SingleFrameReader {
@@ -125,19 +125,18 @@ fn wait_window_no_match_returns_timeout() {
     })
     .to_string();
 
-    let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, &request, frame_cap()).unwrap();
+    let frame_buf = encode_frame(&request, frame_cap());
 
-    let mut reader = SingleFrameReader {
+    let reader = &mut SingleFrameReader {
         data: frame_buf,
         pos: 0,
     };
-    let mut writer = Vec::new();
+    let writer = &mut Vec::new();
     let store = TempMailStore::stale();
     let cfg = timeout_config(store.path());
 
     let start = Instant::now();
-    native::serve(&mut reader, &mut writer, &cfg);
+    native::serve(reader, writer, &cfg);
     let elapsed = start.elapsed();
 
     assert!(
@@ -149,8 +148,8 @@ fn wait_window_no_match_returns_timeout() {
         "timeout should finish near the window, got {elapsed:?}"
     );
 
-    let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, frame_cap())
+    let cursor = &mut io::Cursor::new(&writer[..]);
+    let frame = read_frame(cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =
@@ -169,19 +168,18 @@ fn zero_wait_seconds_no_retry() {
     })
     .to_string();
 
-    let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, &request, frame_cap()).unwrap();
+    let frame_buf = encode_frame(&request, frame_cap());
 
-    let mut reader = SingleFrameReader {
+    let reader = &mut SingleFrameReader {
         data: frame_buf,
         pos: 0,
     };
-    let mut writer = Vec::new();
+    let writer = &mut Vec::new();
     let store = TempMailStore::stale();
     let cfg = timeout_config(store.path());
 
     let start = Instant::now();
-    native::serve(&mut reader, &mut writer, &cfg);
+    native::serve(reader, writer, &cfg);
     let elapsed = start.elapsed();
 
     assert!(
@@ -189,8 +187,8 @@ fn zero_wait_seconds_no_retry() {
         "zero wait should be fast, got {elapsed:?}"
     );
 
-    let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, frame_cap())
+    let cursor = &mut io::Cursor::new(&writer[..]);
+    let frame = read_frame(cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =
@@ -210,14 +208,13 @@ fn wait_seconds_clamped_to_server_cap() {
     })
     .to_string();
 
-    let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, &request, frame_cap()).unwrap();
+    let frame_buf = encode_frame(&request, frame_cap());
 
-    let mut reader = SingleFrameReader {
+    let reader = &mut SingleFrameReader {
         data: frame_buf,
         pos: 0,
     };
-    let mut writer = Vec::new();
+    let writer = &mut Vec::new();
     let store = TempMailStore::stale();
     let cfg = Config {
         server_max_wait_seconds: 1,
@@ -225,7 +222,7 @@ fn wait_seconds_clamped_to_server_cap() {
     };
 
     let start = Instant::now();
-    native::serve(&mut reader, &mut writer, &cfg);
+    native::serve(reader, writer, &cfg);
     let elapsed = start.elapsed();
 
     assert!(
@@ -233,8 +230,8 @@ fn wait_seconds_clamped_to_server_cap() {
         "clamped window should finish near 1s, got {elapsed:?}"
     );
 
-    let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, frame_cap())
+    let cursor = &mut io::Cursor::new(&writer[..]);
+    let frame = read_frame(cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =
@@ -258,14 +255,13 @@ fn ambiguous_otp_is_final_without_retry() {
     })
     .to_string();
 
-    let mut frame_buf = Vec::new();
-    write_frame(&mut frame_buf, &request, frame_cap()).unwrap();
+    let frame_buf = encode_frame(&request, frame_cap());
 
-    let mut reader = SingleFrameReader {
+    let reader = &mut SingleFrameReader {
         data: frame_buf,
         pos: 0,
     };
-    let mut writer = Vec::new();
+    let writer = &mut Vec::new();
     let store = TempMailStore::fresh(&[
         "Your verification code is 111111. It expires in 10 minutes.",
         "Your verification code is 222222. It expires in 10 minutes.",
@@ -273,7 +269,7 @@ fn ambiguous_otp_is_final_without_retry() {
     let cfg = timeout_config(store.path());
 
     let start = Instant::now();
-    native::serve(&mut reader, &mut writer, &cfg);
+    native::serve(reader, writer, &cfg);
     let elapsed = start.elapsed();
 
     assert!(
@@ -281,8 +277,8 @@ fn ambiguous_otp_is_final_without_retry() {
         "a final outcome must not retry, got {elapsed:?}"
     );
 
-    let mut cursor = io::Cursor::new(&writer[..]);
-    let frame = read_frame(&mut cursor, frame_cap())
+    let cursor = &mut io::Cursor::new(&writer[..]);
+    let frame = read_frame(cursor, frame_cap())
         .expect("should read a frame")
         .expect("frame should be Some");
     let parsed: serde_json::Value =

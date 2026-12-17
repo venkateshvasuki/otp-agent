@@ -60,8 +60,8 @@ impl GmailTransport for RealTransport {
             Ok(r) => {
                 // An oversized body fails the read and skips the message
                 // instead of ballooning memory.
-                let mut body = r.into_body();
-                body.with_config()
+                r.into_body()
+                    .with_config()
                     .limit(self.max_body_bytes)
                     .read_to_string()
                     .map_err(|_| OtpError::AccessDenied)
@@ -159,17 +159,25 @@ fn query_gmail(
     let ids = parse_message_ids(&list_json)?;
 
     let id_count = ids.len();
-    let mut messages: Vec<RawMessage> = Vec::new();
-    let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-    for id in ids {
-        if !seen_ids.insert(id.clone()) {
-            continue;
-        }
-        if let Some(msg) = fetch_one(transport, &token, &id) {
-            messages.push(msg);
-        }
-    }
+    let (messages, _) = ids.into_iter().fold(
+        (Vec::new(), std::collections::HashSet::new()),
+        |(messages, seen_ids): (Vec<RawMessage>, std::collections::HashSet<String>), id| {
+            if seen_ids.contains(&id) {
+                return (messages, seen_ids);
+            }
+            let seen_ids = seen_ids
+                .into_iter()
+                .chain(std::iter::once(id.clone()))
+                .collect();
+            match fetch_one(transport, &token, &id) {
+                Some(msg) => (
+                    messages.into_iter().chain(std::iter::once(msg)).collect(),
+                    seen_ids,
+                ),
+                None => (messages, seen_ids),
+            }
+        },
+    );
 
     if id_count > 0 && messages.is_empty() {
         return Err(OtpError::AccessDenied);
@@ -224,49 +232,52 @@ fn decode_base64url(input: &str) -> Vec<u8> {
 
 /// Extracts the address from the `From:` header of raw RFC 2822 content.
 fn extract_from_header(raw: &[u8]) -> Option<String> {
+    enum Scan {
+        Seeking,
+        InFrom(String),
+        Done(String),
+    }
+
     let text = String::from_utf8_lossy(raw);
-    let mut from_val = String::new();
-    let mut in_from = false;
-
-    for line in text.lines() {
-        let lower = line.to_lowercase();
-        if lower.starts_with("from:") {
-            from_val = line[5..].trim().to_string();
-            in_from = true;
-        } else if in_from && (line.starts_with(' ') || line.starts_with('\t')) {
-            from_val.push(' ');
-            from_val.push_str(line.trim());
-        } else if in_from {
-            break;
+    let state = text.lines().fold(Scan::Seeking, |state, line| match state {
+        Scan::Done(value) => Scan::Done(value),
+        Scan::Seeking => {
+            if line.to_lowercase().starts_with("from:") {
+                Scan::InFrom(line[5..].trim().to_string())
+            } else if line.is_empty() {
+                Scan::Done(String::new())
+            } else {
+                Scan::Seeking
+            }
         }
-        if line.is_empty() && !in_from {
-            break;
+        Scan::InFrom(value) => {
+            if line.starts_with(' ') || line.starts_with('\t') {
+                Scan::InFrom(format!("{value} {}", line.trim()))
+            } else {
+                Scan::Done(value)
+            }
         }
-    }
+    });
 
-    if from_val.is_empty() {
-        return None;
+    match state {
+        Scan::InFrom(value) | Scan::Done(value) if !value.is_empty() => {
+            Some(mail_identity::extract_sender_address(&value))
+        }
+        _ => None,
     }
-    Some(mail_identity::extract_sender_address(&from_val))
 }
 
 /// Extracts the Unix timestamp from the `Date:` header, falling back to 0 (fail-closed).
 fn parse_date_header(raw: &[u8], fallback: i64) -> i64 {
     let text = String::from_utf8_lossy(raw);
-    for line in text.lines() {
-        let lower = line.to_lowercase();
-        if lower.starts_with("date:") {
-            let val = line[5..].trim();
-            if let Some(ts) = parse_rfc2822_date(val) {
-                return ts;
-            }
-            break;
-        }
-        if line.is_empty() {
-            break;
-        }
-    }
-    fallback
+    text.lines()
+        .take_while(|line| !line.is_empty())
+        .find_map(|line| {
+            line.to_lowercase()
+                .starts_with("date:")
+                .then(|| parse_rfc2822_date(line[5..].trim()).unwrap_or(fallback))
+        })
+        .unwrap_or(fallback)
 }
 
 fn parse_rfc2822_date(raw: &str) -> Option<i64> {

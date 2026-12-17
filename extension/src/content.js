@@ -6,11 +6,14 @@ import { observeOTPFields } from "./observer.js";
 import { surfaceError, isAllowedScheme } from "./errors.js";
 import { requestCooldownMs } from "./config.js";
 
-/** One in-flight request per tab: the href at request start, or null. */
-let pending = null;
+/** Immutable request-state snapshot cell: in-flight href and cooldown. */
+const state = {
+  value: Object.freeze({ pendingHref: null, cooldownUntil: 0 }),
+};
 
-/** Timestamp (ms) until which new requests are suppressed after a failed/empty response. */
-let cooldownUntil = 0;
+const updateState = (patch) => {
+  state.value = Object.freeze({ ...state.value, ...patch });
+};
 
 /**
  * Best-effort autofill: detect an OTP field, request a code from the
@@ -35,27 +38,24 @@ export async function tryAutofill() {
   if (!firstEmpty) return;
 
   // Cooldown: one request in-flight at a time.
-  if (pending) return;
+  if (state.value.pendingHref) return;
 
   // Cooldown: suppress after a failed/empty response.
-  if (Date.now() < cooldownUntil) return;
+  if (Date.now() < state.value.cooldownUntil) return;
 
-  pending = window.location.href;
-  const requestHref = pending;
+  const requestHref = window.location.href;
+  updateState({ pendingHref: requestHref });
 
-  let response;
-  try {
-    response = await requestOTP(window.location.hostname);
-  } finally {
-    pending = null;
-  }
+  const response = await requestOTP(window.location.hostname).finally(() =>
+    updateState({ pendingHref: null }),
+  );
 
   // Navigation cancellation: href changed while in-flight.
   if (requestHref !== window.location.href) return;
 
   if (!response || !response.ok) {
     surfaceError(response);
-    cooldownUntil = Date.now() + requestCooldownMs();
+    updateState({ cooldownUntil: Date.now() + requestCooldownMs() });
     return;
   }
 
@@ -78,25 +78,22 @@ async function tryAutofillSplit(groups) {
   const firstEmpty = group.find((el) => el.value === "");
   if (!firstEmpty) return;
 
-  if (pending) return;
+  if (state.value.pendingHref) return;
 
-  if (Date.now() < cooldownUntil) return;
+  if (Date.now() < state.value.cooldownUntil) return;
 
-  pending = window.location.href;
-  const requestHref = pending;
+  const requestHref = window.location.href;
+  updateState({ pendingHref: requestHref });
 
-  let response;
-  try {
-    response = await requestOTP(window.location.hostname);
-  } finally {
-    pending = null;
-  }
+  const response = await requestOTP(window.location.hostname).finally(() =>
+    updateState({ pendingHref: null }),
+  );
 
   if (requestHref !== window.location.href) return;
 
   if (!response || !response.ok) {
     surfaceError(response);
-    cooldownUntil = Date.now() + requestCooldownMs();
+    updateState({ cooldownUntil: Date.now() + requestCooldownMs() });
     return;
   }
 
@@ -133,7 +130,6 @@ observeOTPFields(() => tryAutofill());
 // value from before the freeze does not pass the check after restore.
 addEventListener("pageshow", (e) => {
   if (e.persisted) {
-    pending = null;
-    cooldownUntil = 0;
+    updateState({ pendingHref: null, cooldownUntil: 0 });
   }
 });

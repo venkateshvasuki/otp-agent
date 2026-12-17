@@ -30,10 +30,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
-  const nativePayload = { action: "get_otp", domain };
-  if (typeof message.wait_seconds === "number" && message.wait_seconds > 0) {
-    nativePayload.wait_seconds = message.wait_seconds;
-  }
+  const nativePayload = {
+    action: "get_otp",
+    domain,
+    ...(typeof message.wait_seconds === "number" && message.wait_seconds > 0
+      ? { wait_seconds: message.wait_seconds }
+      : {}),
+  };
 
   chrome.runtime.sendNativeMessage(HOST_NAME, nativePayload)
     .then((response) => sendResponse(response))

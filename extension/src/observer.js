@@ -9,16 +9,16 @@
  * @returns {() => void}
  */
 export function observeOTPFields(onFound, debounceMs = 300) {
-  let timer = null;
+  const timer = { handle: null };
 
   const observer = new MutationObserver((mutations) => {
     for (const m of mutations) {
       for (const node of m.addedNodes) {
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
         if (containsInput(node)) {
-          if (timer !== null) clearTimeout(timer);
-          timer = setTimeout(() => {
-            timer = null;
+          if (timer.handle !== null) clearTimeout(timer.handle);
+          timer.handle = setTimeout(() => {
+            timer.handle = null;
             onFound();
           }, debounceMs);
           return;
@@ -30,7 +30,7 @@ export function observeOTPFields(onFound, debounceMs = 300) {
   observer.observe(document.body, { childList: true, subtree: true });
 
   return () => {
-    if (timer !== null) clearTimeout(timer);
+    if (timer.handle !== null) clearTimeout(timer.handle);
     observer.disconnect();
   };
 }

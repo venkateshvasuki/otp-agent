@@ -66,69 +66,78 @@ pub fn query_mail(
     }
 
     let cutoff = Utc::now().timestamp() - max_age_seconds as i64;
-    let mut messages: Vec<RawMessage> = Vec::new();
-    let mut seen_ids: HashSet<String> = HashSet::new();
 
     let emlx_files = discover_emlx_files(root);
     if emlx_files.is_empty() {
         return Ok(Vec::new());
     }
 
-    for path in emlx_files {
-        // Cap: skip files larger than max_message_bytes without reading them.
-        if file_size(&path) > Some(max_message_bytes) {
-            continue;
-        }
+    let (messages, _) = emlx_files.into_iter().fold(
+        (Vec::new(), HashSet::new()),
+        |(messages, seen_ids), path| {
+            collect_emlx_file(&path, max_message_bytes, cutoff, messages, seen_ids)
+        },
+    );
 
-        // Read only a header-sized prefix first; old messages are dropped
-        // before their full body is loaded.
-        let prefix = match read_prefix(&path, HEADER_PREFIX_BYTES) {
-            Some(p) => p,
-            None => continue,
-        };
-        let received_at = date_from_emlx_header(&prefix)
-            .map(|d| d.timestamp())
-            .unwrap_or_else(|| file_mtime(&path).unwrap_or(0));
+    Ok(messages)
+}
 
-        if received_at < cutoff {
-            continue;
-        }
+fn collect_emlx_file(
+    path: &Path,
+    max_message_bytes: u64,
+    cutoff: i64,
+    messages: Vec<RawMessage>,
+    seen_ids: HashSet<String>,
+) -> (Vec<RawMessage>, HashSet<String>) {
+    // Cap: skip files larger than max_message_bytes without reading them.
+    let skip = |messages: Vec<RawMessage>, seen_ids: HashSet<String>| (messages, seen_ids);
+    if file_size(path) > Some(max_message_bytes) {
+        return skip(messages, seen_ids);
+    }
 
-        let content = match fs::read(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
+    // Read only a header-sized prefix first; old messages are dropped
+    // before their full body is loaded.
+    let Some(prefix) = read_prefix(path, HEADER_PREFIX_BYTES) else {
+        return skip(messages, seen_ids);
+    };
+    let received_at = date_from_emlx_header(&prefix)
+        .map(|d| d.timestamp())
+        .unwrap_or_else(|| file_mtime(path).unwrap_or(0));
+    if received_at < cutoff {
+        return skip(messages, seen_ids);
+    }
 
-        let mut msg = match parse_emlx(&content, &path) {
-            Ok(m) => m,
-            Err(_) => continue,
-        };
-
-        let dedup_key = msg
-            .message_id
-            .take()
-            .unwrap_or_else(|| format!("{}:{}", path.display(), received_at));
-
-        if !seen_ids.insert(dedup_key) {
-            continue;
-        }
-
-        let sender = normalize::sender_id(&extract_addr(&msg.from));
-
-        let body = match mime::decode_body(&msg.raw) {
-            Some(b) => b,
-            None => continue,
-        };
-
-        messages.push(RawMessage {
+    let Ok(content) = fs::read(path) else {
+        return skip(messages, seen_ids);
+    };
+    let Ok(msg) = parse_emlx(&content, path) else {
+        return skip(messages, seen_ids);
+    };
+    let dedup_key = msg
+        .message_id
+        .clone()
+        .unwrap_or_else(|| format!("{}:{}", path.display(), received_at));
+    if seen_ids.contains(&dedup_key) {
+        return skip(messages, seen_ids);
+    }
+    let seen_ids = seen_ids
+        .into_iter()
+        .chain(std::iter::once(dedup_key))
+        .collect();
+    let Some(body) = mime::decode_body(&msg.raw) else {
+        return (messages, seen_ids);
+    };
+    let sender = normalize::sender_id(&extract_addr(&msg.from));
+    let messages = messages
+        .into_iter()
+        .chain(std::iter::once(RawMessage {
             source: Source::Mail,
             sender,
             received_at,
             body,
-        });
-    }
-
-    Ok(messages)
+        }))
+        .collect();
+    (messages, seen_ids)
 }
 
 /// Parsed content from a single `.emlx` file.
@@ -145,9 +154,11 @@ struct EmlxMessage {
 /// Reads at most `limit` bytes from the start of a file.
 fn read_prefix(path: &Path, limit: u64) -> Option<Vec<u8>> {
     let file = fs::File::open(path).ok()?;
-    let mut buf = Vec::new();
-    file.take(limit).read_to_end(&mut buf).ok()?;
-    Some(buf)
+    std::io::BufReader::new(file)
+        .take(limit)
+        .bytes()
+        .collect::<Result<Vec<u8>, _>>()
+        .ok()
 }
 
 /// Extracts the `Date:` header from an .emlx header prefix.
@@ -160,12 +171,10 @@ fn date_from_emlx_header(data: &[u8]) -> Option<DateTime<Utc>> {
     let header_end = find_header_end(email_bytes);
     let header_bytes = &email_bytes[..header_end];
     let unfolded = unfold_headers(header_bytes);
-    for line in unfolded.split(|&b| b == b'\n') {
-        if let Some(val) = header_value(line, b"date:") {
-            return parse_email_date(&val);
-        }
-    }
-    None
+    unfolded
+        .split(|&b| b == b'\n')
+        .find_map(|line| header_value(line, b"date:").map(|val| parse_email_date(&val)))
+        .flatten()
 }
 
 /// Parses a single `.emlx` file into an [`EmlxMessage`].
@@ -216,47 +225,53 @@ struct ParsedHeaders {
 /// Handles folded header lines (continuation lines starting with space or
 /// tab) by unwrapping them before extraction.
 fn parse_headers(raw: &[u8]) -> ParsedHeaders {
-    let mut from = String::new();
-    let mut date: Option<DateTime<Utc>> = None;
-    let mut subject = String::new();
-    let mut message_id: Option<String> = None;
-
     let header_end = find_header_end(raw);
     let header_bytes = &raw[..header_end];
 
     let unfolded = unfold_headers(header_bytes);
 
-    for line in unfolded.split(|&b| b == b'\n') {
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(val) = header_value(line, b"from:") {
-            if from.is_empty() {
-                from = val;
-            }
-        } else if date.is_none() {
-            if let Some(val) = header_value(line, b"date:") {
-                date = parse_email_date(&val);
-            }
-        }
-        if subject.is_empty() {
-            if let Some(val) = header_value(line, b"subject:") {
-                subject = val;
-            }
-        }
-        if message_id.is_none() {
-            if let Some(val) = header_value(line, b"message-id:") {
-                message_id = Some(val);
-            }
-        }
-    }
-
-    ParsedHeaders {
-        from,
-        date,
-        subject,
-        message_id,
-    }
+    unfolded
+        .split(|&b| b == b'\n')
+        .filter(|line| !line.is_empty())
+        .fold(
+            ParsedHeaders {
+                from: String::new(),
+                date: None,
+                subject: String::new(),
+                message_id: None,
+            },
+            |headers, line| {
+                let has_from = header_value(line, b"from:").is_some();
+                let from = if has_from && headers.from.is_empty() {
+                    header_value(line, b"from:").unwrap_or(headers.from)
+                } else {
+                    headers.from
+                };
+                let date = if !has_from && headers.date.is_none() {
+                    header_value(line, b"date:")
+                        .and_then(|val| parse_email_date(&val))
+                        .or(headers.date)
+                } else {
+                    headers.date
+                };
+                let subject = if headers.subject.is_empty() {
+                    header_value(line, b"subject:").unwrap_or(headers.subject)
+                } else {
+                    headers.subject
+                };
+                let message_id = if headers.message_id.is_none() {
+                    header_value(line, b"message-id:").or(headers.message_id)
+                } else {
+                    headers.message_id
+                };
+                ParsedHeaders {
+                    from,
+                    date,
+                    subject,
+                    message_id,
+                }
+            },
+        )
 }
 
 /// Finds the end of RFC 5322 headers (the first blank line).
@@ -273,25 +288,28 @@ fn find_header_end(data: &[u8]) -> usize {
 /// space.
 fn unfold_headers(data: &[u8]) -> Vec<u8> {
     let text = String::from_utf8_lossy(data);
-    let mut out = String::with_capacity(text.len());
-
-    for line in text.lines() {
-        if line.is_empty() {
-            break;
-        }
-        if line.starts_with(' ') || line.starts_with('\t') {
-            // Continuation: append with a single space.
-            out.push(' ');
-            out.push_str(line.trim_start());
-        } else {
-            if !out.is_empty() {
-                out.push('\n');
+    let folded = text.lines().take_while(|line| !line.is_empty()).fold(
+        Vec::<String>::new(),
+        |lines, line| {
+            if line.starts_with(' ') || line.starts_with('\t') {
+                // Continuation: append with a single space.
+                match lines.split_last() {
+                    Some((last, rest)) => rest
+                        .iter()
+                        .cloned()
+                        .chain(std::iter::once(format!("{last} {}", line.trim_start())))
+                        .collect(),
+                    None => vec![format!(" {}", line.trim_start())],
+                }
+            } else {
+                lines
+                    .into_iter()
+                    .chain(std::iter::once(line.to_string()))
+                    .collect()
             }
-            out.push_str(line);
-        }
-    }
-
-    out.into_bytes()
+        },
+    );
+    folded.join("\n").into_bytes()
 }
 
 /// Case-insensitive header name match, returning the trimmed value.
@@ -371,29 +389,25 @@ fn file_mtime(path: &Path) -> Option<i64> {
 /// Uses `DirEntry::file_type()` which does not follow symlinks, so symlinks
 /// pointing outside the store are skipped rather than followed.
 fn discover_emlx_files(root: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let mut dirs = vec![root.to_path_buf()];
-
-    while let Some(dir) = dirs.pop() {
-        let entries = match fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        for entry in entries.flatten() {
-            let ft = match entry.file_type() {
-                Ok(t) => t,
-                Err(_) => continue,
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .flat_map(|entry| {
+            let Ok(ft) = entry.file_type() else {
+                return Vec::new();
             };
             if ft.is_dir() {
-                dirs.push(entry.path());
+                discover_emlx_files(&entry.path())
             } else if ft.is_file() && entry.path().extension().is_some_and(|e| e == "emlx") {
-                files.push(entry.path());
+                vec![entry.path()]
+            } else {
+                // Non-regular entries (symlinks, sockets, etc.) are skipped.
+                Vec::new()
             }
-            // Non-regular entries (symlinks, sockets, etc.) are skipped.
-        }
-    }
-
-    files
+        })
+        .collect()
 }
 
 #[cfg(test)]

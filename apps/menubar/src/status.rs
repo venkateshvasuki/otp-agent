@@ -133,8 +133,10 @@ fn write_access_at(block: &AccessBlock, path: &Path) {
         return;
     }
 
-    let mut doc = read_at(path);
-    doc.access = Some(block.clone());
+    let doc = StatusDoc {
+        access: Some(block.clone()),
+        ..read_at(path)
+    };
 
     let json = match serde_json::to_string(&doc) {
         Ok(j) => j,
@@ -158,7 +160,7 @@ fn atomic_write(path: &Path, json: &str) {
         .truncate(true)
         .mode(0o600)
         .open(&tmp);
-    let mut file = match opened {
+    let file = match opened {
         Ok(f) => f,
         Err(e) => {
             eprintln!(
@@ -169,7 +171,7 @@ fn atomic_write(path: &Path, json: &str) {
             return;
         }
     };
-    if let Err(e) = file.write_all(json.as_bytes()) {
+    if let Err(e) = (&file).write_all(json.as_bytes()) {
         eprintln!(
             "menubar: cannot write status temp file {}: {e}",
             tmp.display()

@@ -46,16 +46,16 @@ function isOTPInput(input, root) {
 }
 
 function keywordMatch(str) {
-  return OTP_KEYWORDS.some((kw) => {
-    let idx = str.indexOf(kw);
-    while (idx !== -1) {
-      const before = idx === 0 || !isLetter(str[idx - 1]);
-      const after = idx + kw.length === str.length || !isLetter(str[idx + kw.length]);
-      if (before && after) return true;
-      idx = str.indexOf(kw, idx + 1);
-    }
-    return false;
-  });
+  return OTP_KEYWORDS.some((kw) => keywordMatchesFrom(str, kw, 0));
+}
+
+function keywordMatchesFrom(str, kw, from) {
+  const idx = str.indexOf(kw, from);
+  if (idx === -1) return false;
+  const before = idx === 0 || !isLetter(str[idx - 1]);
+  const after =
+    idx + kw.length === str.length || !isLetter(str[idx + kw.length]);
+  return (before && after) || keywordMatchesFrom(str, kw, idx + 1);
 }
 
 // Digits and underscores count as token boundaries.
@@ -68,17 +68,21 @@ function hasOTPLabel(input, root) {
   if (keywordMatch(ariaLabel)) return true;
 
   if (input.labels) {
-    for (const label of input.labels) {
-      if (keywordMatch(label.textContent.toLowerCase())) return true;
+    const labels = Array.from(input.labels);
+    if (labels.some((label) => keywordMatch(label.textContent.toLowerCase()))) {
+      return true;
     }
   }
 
   const labelledBy = input.getAttribute("aria-labelledby");
   if (labelledBy) {
-    for (const refId of labelledBy.split(/\s+/).filter(Boolean)) {
-      const el = resolveById(root, refId);
-      if (el && keywordMatch(el.textContent.toLowerCase())) return true;
-    }
+    return labelledBy
+      .split(/\s+/)
+      .filter(Boolean)
+      .some((refId) => {
+        const el = resolveById(root, refId);
+        return el !== null && keywordMatch(el.textContent.toLowerCase());
+      });
   }
 
   return false;
@@ -118,26 +122,27 @@ export function detectOTPSplitGroups(root = document) {
 
   if (candidateInputs.length < 4) return [];
 
-  const groups = [];
-  let current = [candidateInputs[0]];
-
-  for (let i = 1; i < candidateInputs.length; i++) {
-    const prev = candidateInputs[i - 1];
-    const cur = candidateInputs[i];
-    if (sameNameBase(prev, cur) && areSiblings(prev, cur)) {
-      current.push(cur);
-    } else {
-      if (current.length >= 4 && current.length <= 8) {
-        groups.push(current);
+  const { groups, current } = candidateInputs.slice(1).reduce(
+    (state, cur) => {
+      if (sameNameBase(state.last, cur) && areSiblings(state.last, cur)) {
+        return { ...state, current: [...state.current, cur], last: cur };
       }
-      current = [cur];
-    }
-  }
-  if (current.length >= 4 && current.length <= 8) {
-    groups.push(current);
-  }
+      const closed =
+        state.current.length >= 4 && state.current.length <= 8
+          ? [...state.groups, state.current]
+          : state.groups;
+      return { groups: closed, current: [cur], last: cur };
+    },
+    {
+      groups: [],
+      current: [candidateInputs[0]],
+      last: candidateInputs[0],
+    },
+  );
+  const allGroups =
+    current.length >= 4 && current.length <= 8 ? [...groups, current] : groups;
 
-  return groups.filter((g) => g.some((el) => isOTPInput(el, root)));
+  return allGroups.filter((g) => g.some((el) => isOTPInput(el, root)));
 }
 
 /** True when the input is designed for a single character. */

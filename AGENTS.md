@@ -56,11 +56,43 @@ test concurrently with theirs. (`cargo test` keeps its default test threads.)
 - Never add `unsafe` to make a check, a test or a borrow error go away. Change the design instead.
 - Before reaching for `unsafe`, try these safe tools in order:
   1. a better ownership model (`&` vs owned, narrower borrows);
-  2. `Rc`/`Arc` with `RefCell`/`Mutex` — only where sharing is genuinely required;
+  2. immutable sharing (`Rc`/`Arc`) and pure transformations;
   3. the standard library's safe APIs (`std::fs`, `std::io::Read`, slices, iterators);
   4. a well-known crate that wraps the unsafe boundary (`bytemuck`, `zerocopy`) rather than hand-written casts.
 - Any `unsafe` block must carry a `// SAFETY:` comment naming the invariant and why it holds, and must ship
   with a test that exercises it.
+
+### Functional programming: immutable values only
+
+- **Never use mutable variables.** No `let mut`, no `mut` bindings, no `mut` parameters,
+  no `static mut`, no `for` loop counters, and no reassignment. Every binding is immutable.
+- **Only immutable values.** Do not mutate a collection or object in place: no `.push()`,
+  `.insert()`, `.extend()`, `.clear()`, in-place sort, or field assignment. Build a new value
+  with iterator combinators (`map`, `filter`, `filter_map`, `fold`, `scan`, `flat_map`,
+  `collect`), spread/struct-update syntax, or recursion. Replace loops that accumulate state
+  with `fold` over an immutable state record, or with recursion.
+- **Pure functions first.** Take values, return values, no side effects in helpers. Push side
+  effects (I/O, clock, process exit, DOM) to the outer edge of the program.
+- **No mutable application state.** No `Cell`, `RefCell`, `Mutex`, `RwLock`, `OnceCell`, or
+  atomics for app state except the one boundary snapshot cell described below. Pass state as an
+  argument and return the next state.
+- **Boundary exceptions, nothing more.** `&mut` is allowed only where a std or external trait
+  signature requires it: `std::fmt::Formatter` (`Debug`/`Display`), `std::io::Read`/`Write`,
+  `Iterator::next`, `Drop`, the Native Messaging protocol reader/writer, and the `winit`
+  `ApplicationHandler` callbacks. A trait impl may update only its own stream/handler state
+  through the trait's `&mut self`; it must not become a home for application state. Where the
+  platform forces stateful callbacks (menu-bar tray state, browser event/timer/config state),
+  keep one minimal `const`/`Cell`/`OnceCell` snapshot cell at that boundary and replace the
+  value whole with a new frozen snapshot; never mutate fields of shared data.
+- **Tests follow the same rule.** Test fixtures and helpers use immutable bindings and pure
+  builders (`concat`, `HashMap::from`, `encode_frame`, `Promise.withResolvers`), never `let mut`.
+- **JavaScript/TypeScript:** use `const` only; never `let` or `var`. Never reassign or mutate
+  objects, arrays, `Set`s or `Map`s; produce new frozen values with `map`/`filter`/`reduce`/
+  spread. Keep `for...of` read-only or use iterator methods. No module-level mutable state;
+  platform-forced state lives in one `const` snapshot cell at the boundary.
+- **Enforcement:** the workspace lints deny `unused_mut`, `unnecessary_mut_passed`,
+  `needless_pass_by_ref_mut`, `useless_let_if_seq` and `mut_mut`, and forbid `mut_from_ref`.
+  No mutable bindings belong in code or tests, including JavaScript `let`/`var`.
 
 ### Correctness and style
 
@@ -95,7 +127,7 @@ test concurrently with theirs. (`cargo test` keeps its default test threads.)
 
 - On a lifetime error, find the cause and make the smallest change: narrow a borrow, take ownership, or change
   a signature. Do not widen a lifetime to `'static`, and do not paper over the error with `clone()` or
-  `Rc<RefCell<T>>` unless you can justify it in one line.
+  interior mutability. Return new immutable values instead (see the functional programming rule).
 
 ### Verification loop
 

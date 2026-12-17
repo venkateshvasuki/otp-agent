@@ -104,11 +104,14 @@ mod tests {
 
     /// Minimal valid streamtyped header + class preamble for inline tests.
     fn blob_with_suffix(suffix: &[u8]) -> Vec<u8> {
-        let mut h = vec![0x04, 0x0B];
-        h.extend_from_slice(b"streamtyped");
-        h.extend_from_slice(&[0x81, 0xE8, 0x03]); // version 1000 LE
-        h.extend_from_slice(suffix);
-        h
+        // version 1000 LE follows the streamtyped literal
+        [
+            &[0x04, 0x0B][..],
+            b"streamtyped",
+            &[0x81, 0xE8, 0x03],
+            suffix,
+        ]
+        .concat()
     }
 
     // ── header ──
@@ -148,10 +151,12 @@ mod tests {
     #[test]
     fn varint_81_uint16() {
         let text = "ab".repeat(100); // 200 chars, needs uint16
-        let mut blob = blob_with_suffix(b"NSString\x01\x2B\x81");
-        blob.push((text.len() & 0xFF) as u8);
-        blob.push(((text.len() >> 8) & 0xFF) as u8);
-        blob.extend_from_slice(text.as_bytes());
+        let blob = [
+            blob_with_suffix(b"NSString\x01\x2B\x81"),
+            vec![(text.len() & 0xFF) as u8, ((text.len() >> 8) & 0xFF) as u8],
+            text.as_bytes().to_vec(),
+        ]
+        .concat();
         assert_eq!(
             decode_attributed_body(&blob).as_deref(),
             Some(text.as_str())
@@ -183,8 +188,11 @@ mod tests {
     fn truncated_mid_body_returns_none() {
         // Valid header and class marker, but length claims 200 bytes
         // and stream ends after only 5.
-        let mut blob = blob_with_suffix(b"NSString\x01\x2B\x81\xC8\x00");
-        blob.extend_from_slice(b"short");
+        let blob = [
+            blob_with_suffix(b"NSString\x01\x2B\x81\xC8\x00"),
+            b"short".to_vec(),
+        ]
+        .concat();
         assert_eq!(decode_attributed_body(&blob), None);
     }
 
@@ -198,11 +206,14 @@ mod tests {
     #[test]
     fn marker_missing_after_class_returns_none() {
         // Header + "NSString" but no 0x2B instance marker.
-        let mut blob = vec![0x04, 0x0B];
-        blob.extend_from_slice(b"streamtyped");
-        blob.extend_from_slice(&[0x81, 0xE8, 0x03]);
-        blob.extend_from_slice(b"NSString\x01");
         // Ends here — no 0x2B.
+        let blob = [
+            &[0x04, 0x0B][..],
+            b"streamtyped",
+            &[0x81, 0xE8, 0x03],
+            b"NSString\x01",
+        ]
+        .concat();
         assert_eq!(decode_attributed_body(&blob), None);
     }
 }

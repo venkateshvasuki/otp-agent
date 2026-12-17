@@ -1,22 +1,21 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { fillOTPField } from "../src/fill.js";
 import { validateOTPCode } from "../src/content.js";
 
+function setup(html = '<input id="otp" autocomplete="one-time-code" />') {
+  document.body.innerHTML = html;
+  return document.getElementById("otp");
+}
+
 describe("fillOTPField", () => {
-  /** @type {HTMLInputElement} */
-  let input;
-
-  beforeEach(() => {
-    document.body.innerHTML = '<input id="otp" autocomplete="one-time-code" />';
-    input = document.getElementById("otp");
-  });
-
   it("fills the correct field with the returned code", () => {
+    const input = setup();
     fillOTPField(input, "123456");
     expect(input.value).toBe("123456");
   });
 
   it("dispatches input and change events", () => {
+    const input = setup();
     const inputSpy = vi.fn();
     const changeSpy = vi.fn();
 
@@ -30,26 +29,26 @@ describe("fillOTPField", () => {
   });
 
   it("dispatches events with bubbles: true", () => {
-    const events = [];
-    const originalDispatch = input.dispatchEvent.bind(input);
-    vi.spyOn(input, "dispatchEvent").mockImplementation((e) => {
-      events.push(e);
-      return originalDispatch(e);
-    });
+    const input = setup();
+    const inputSpy = vi.fn();
+    const changeSpy = vi.fn();
+    input.addEventListener("input", inputSpy);
+    input.addEventListener("change", changeSpy);
 
     fillOTPField(input, "456789");
 
-    expect(events).toHaveLength(2);
-    expect(events[0].type).toBe("input");
-    expect(events[0].bubbles).toBe(true);
-    expect(events[1].type).toBe("change");
-    expect(events[1].bubbles).toBe(true);
+    expect(inputSpy).toHaveBeenCalledTimes(1);
+    expect(changeSpy).toHaveBeenCalledTimes(1);
+    expect(inputSpy.mock.calls[0][0].type).toBe("input");
+    expect(inputSpy.mock.calls[0][0].bubbles).toBe(true);
+    expect(changeSpy.mock.calls[0][0].type).toBe("change");
+    expect(changeSpy.mock.calls[0][0].bubbles).toBe(true);
   });
 
   it("never calls form.submit", () => {
-    document.body.innerHTML =
-      '<form id="login"><input id="otp" autocomplete="one-time-code" /></form>';
-    input = document.getElementById("otp");
+    const input = setup(
+      '<form id="login"><input id="otp" autocomplete="one-time-code" /></form>',
+    );
     const form = document.getElementById("login");
     const submitSpy = vi.spyOn(form, "submit");
 

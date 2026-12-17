@@ -61,50 +61,44 @@ describe("isKnownError", () => {
 });
 
 describe("surfaceError", () => {
-  let debugSpy;
+  const harness = { debugSpy: null };
 
   beforeEach(() => {
-    debugSpy = vi.spyOn(console, "debug").mockImplementation(() => {});
+    harness.debugSpy = vi.spyOn(console, "debug").mockImplementation(() => {});
   });
 
   afterEach(() => {
-    debugSpy.mockRestore();
+    harness.debugSpy.mockRestore();
   });
 
   it.each(KNOWN)("logs known message '%s' without throwing", (msg) => {
-    let threw = false;
-    try {
-      surfaceError({ ok: false, message: msg });
-    } catch {
-      threw = true;
-    }
-    expect(threw).toBe(false);
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", msg);
+    expect(() => surfaceError({ ok: false, message: msg })).not.toThrow();
+    expect(harness.debugSpy).toHaveBeenCalledWith("OTP Agent:", msg);
   });
 
   it("uses sentinel for an unknown message string", () => {
     surfaceError({ ok: false, message: "x123456" });
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "unknown_error");
+    expect(harness.debugSpy).toHaveBeenCalledWith("OTP Agent:", "unknown_error");
   });
 
   it("uses sentinel for a response without a message", () => {
     surfaceError({ ok: false });
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "unknown_error");
+    expect(harness.debugSpy).toHaveBeenCalledWith("OTP Agent:", "unknown_error");
   });
 
   it("uses sentinel for null", () => {
     surfaceError(null);
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "unknown_error");
+    expect(harness.debugSpy).toHaveBeenCalledWith("OTP Agent:", "unknown_error");
   });
 
   it("prefers the typed error field over message", () => {
     surfaceError({ ok: false, error: "timeout", message: "ignored" });
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "timeout");
+    expect(harness.debugSpy).toHaveBeenCalledWith("OTP Agent:", "timeout");
   });
 
   it("falls back to message when the typed error is absent", () => {
     surfaceError({ ok: false, message: "timeout" });
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "timeout");
+    expect(harness.debugSpy).toHaveBeenCalledWith("OTP Agent:", "timeout");
   });
 });
 
@@ -154,14 +148,14 @@ describe("scheme validation in tryAutofill", () => {
 });
 
 describe("host error response in tryAutofill", () => {
-  let debugSpy;
+  const harness = { debugSpy: null };
 
   beforeEach(async () => {
-    debugSpy = vi.spyOn(console, "debug").mockImplementation(() => {});
+    harness.debugSpy = vi.spyOn(console, "debug").mockImplementation(() => {});
   });
 
   afterEach(() => {
-    debugSpy.mockRestore();
+    harness.debugSpy.mockRestore();
     delete globalThis.chrome;
   });
 
@@ -181,7 +175,7 @@ describe("host error response in tryAutofill", () => {
 
     expect(input.value).toBe("");
     expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
-    expect(debugSpy).toHaveBeenCalledWith("OTP Agent:", "no_matching_otp");
+    expect(harness.debugSpy).toHaveBeenCalledWith("OTP Agent:", "no_matching_otp");
   });
 });
 
