@@ -1,0 +1,18 @@
+[package]
+name = "immutable_bindings"
+version = "0.1.0"
+authors = ["OTP Agent"]
+description = "Forbid mutable bindings and mutable statics"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+dylint_linting = "6.7.0"
+
+[workspace]
+
+[package.metadata.rust-analyzer]
+rustc_private = true

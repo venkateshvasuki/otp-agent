@@ -20,6 +20,7 @@ Run these exactly. They are the same checks the tickets use.
 - Types and borrows, fast: `cargo check --workspace --all-targets`
 - TLA+ spec: `./scripts/tlc.sh`
 - Extension: `npm --prefix extension ci && npm --prefix extension test`
+- Immutability lint: `cargo dylint --all -- --all-targets`
 
 Run one cargo or npm command at a time. This machine is shared with other agents, so never run a build or a
 test concurrently with theirs. (`cargo test` keeps its default test threads.)
@@ -90,7 +91,9 @@ test concurrently with theirs. (`cargo test` keeps its default test threads.)
   objects, arrays, `Set`s or `Map`s; produce new frozen values with `map`/`filter`/`reduce`/
   spread. Keep `for...of` read-only or use iterator methods. No module-level mutable state;
   platform-forced state lives in one `const` snapshot cell at the boundary.
-- **Enforcement:** the mutability lints in `Cargo.toml` and the clippy check enforce the Rust rules.
+- **Enforcement:** the workspace lints in `Cargo.toml` and the `immutable_bindings` Dylint lint
+  (`cargo dylint --all -- --all-targets`) enforce the Rust rules. Dylint denies every mutable
+  binding (`let mut`, `mut` parameters, match arms, closures) and `static mut`, including tests.
 
 ### Correctness and style
 

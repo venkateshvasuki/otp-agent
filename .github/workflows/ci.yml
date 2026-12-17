@@ -54,6 +54,12 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Install Dylint
+        run: |
+          rustup toolchain install nightly-2026-11-12 --profile minimal --component rustc-dev,llvm-tools-preview
+          cargo +nightly-2026-11-12 install --locked cargo-dylint@6.7.0 dylint-link@6.7.0
+      - name: Dylint
+        run: cargo dylint --all -- --all-targets
       - name: Build
         run: cargo build --workspace
       - name: Test
