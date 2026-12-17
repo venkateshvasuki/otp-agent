@@ -72,72 +72,68 @@ pub fn query_mail(
         return Ok(Vec::new());
     }
 
-    let (messages, _) = emlx_files.into_iter().fold(
-        (Vec::new(), HashSet::new()),
-        |(messages, seen_ids), path| {
-            collect_emlx_file(&path, max_message_bytes, cutoff, messages, seen_ids)
-        },
-    );
+    let candidates = emlx_files
+        .into_iter()
+        .filter_map(|path| load_emlx_candidate(&path, max_message_bytes, cutoff));
+    let messages = UniqueCandidates {
+        inner: candidates,
+        seen: HashSet::new(),
+    }
+    .flatten()
+    .collect();
 
     Ok(messages)
 }
 
-fn collect_emlx_file(
+struct UniqueCandidates<I> {
+    inner: I,
+    seen: HashSet<String>,
+}
+
+impl<I: Iterator<Item = (String, Option<RawMessage>)>> Iterator for UniqueCandidates<I> {
+    type Item = Option<RawMessage>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let seen = &mut self.seen;
+        self.inner
+            .by_ref()
+            .find_map(|(key, msg)| seen.insert(key).then_some(msg)) // immutability-boundary: iterator owns dedup set
+    }
+}
+
+fn load_emlx_candidate(
     path: &Path,
     max_message_bytes: u64,
     cutoff: i64,
-    messages: Vec<RawMessage>,
-    seen_ids: HashSet<String>,
-) -> (Vec<RawMessage>, HashSet<String>) {
+) -> Option<(String, Option<RawMessage>)> {
     // Cap: skip files larger than max_message_bytes without reading them.
-    let skip = |messages: Vec<RawMessage>, seen_ids: HashSet<String>| (messages, seen_ids);
     if file_size(path) > Some(max_message_bytes) {
-        return skip(messages, seen_ids);
+        return None;
     }
 
     // Read only a header-sized prefix first; old messages are dropped
     // before their full body is loaded.
-    let Some(prefix) = read_prefix(path, HEADER_PREFIX_BYTES) else {
-        return skip(messages, seen_ids);
-    };
+    let prefix = read_prefix(path, HEADER_PREFIX_BYTES)?;
     let received_at = date_from_emlx_header(&prefix)
         .map(|d| d.timestamp())
         .unwrap_or_else(|| file_mtime(path).unwrap_or(0));
     if received_at < cutoff {
-        return skip(messages, seen_ids);
+        return None;
     }
 
-    let Ok(content) = fs::read(path) else {
-        return skip(messages, seen_ids);
-    };
-    let Ok(msg) = parse_emlx(&content, path) else {
-        return skip(messages, seen_ids);
-    };
+    let content = fs::read(path).ok()?;
+    let msg = parse_emlx(&content, path).ok()?;
     let dedup_key = msg
         .message_id
         .clone()
         .unwrap_or_else(|| format!("{}:{}", path.display(), received_at));
-    if seen_ids.contains(&dedup_key) {
-        return skip(messages, seen_ids);
-    }
-    let seen_ids = seen_ids
-        .into_iter()
-        .chain(std::iter::once(dedup_key))
-        .collect();
-    let Some(body) = mime::decode_body(&msg.raw) else {
-        return (messages, seen_ids);
-    };
-    let sender = normalize::sender_id(&extract_addr(&msg.from));
-    let messages = messages
-        .into_iter()
-        .chain(std::iter::once(RawMessage {
-            source: Source::Mail,
-            sender,
-            received_at,
-            body,
-        }))
-        .collect();
-    (messages, seen_ids)
+    let message = mime::decode_body(&msg.raw).map(|body| RawMessage {
+        source: Source::Mail,
+        sender: normalize::sender_id(&extract_addr(&msg.from)),
+        received_at,
+        body,
+    });
+    Some((dedup_key, message))
 }
 
 /// Parsed content from a single `.emlx` file.

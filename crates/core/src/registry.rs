@@ -64,44 +64,33 @@ fn extract_email_domain(email: &str) -> Option<&str> {
 /// number. Also maps `"key:value"` pairs to the line of the value within
 /// an array of strings.
 fn build_line_map(toml_str: &str) -> std::collections::HashMap<String, usize> {
-    let (map, _) = toml_str.lines().enumerate().fold(
-        (HashMap::new(), None::<String>),
-        |(map, current_domain), (idx, line)| {
+    toml_str
+        .lines()
+        .enumerate()
+        .scan(None::<String>, |current_domain, (idx, line)| {
             let line_no = idx + 1;
             let trimmed = line.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') {
-                return (map, current_domain);
+                return Some(None);
             }
             // Any table header ends the current domain's value context.
             if trimmed.starts_with('[') {
-                return (map, None);
+                *current_domain = None;
+                return Some(None);
             }
             if let Some(domain_key) = extract_toml_key(trimmed) {
-                let map = map
-                    .into_iter()
-                    .chain(std::iter::once((domain_key.clone(), line_no)))
-                    .collect();
-                return (map, Some(domain_key));
+                *current_domain = Some(domain_key.clone());
+                return Some(Some((domain_key, line_no)));
             }
-            match current_domain {
-                Some(current) => {
-                    let stripped = trimmed.trim_start_matches(',').trim().trim_end_matches(',');
-                    match strip_toml_string(stripped) {
-                        Some(val) if val != "]" && val != "[" => {
-                            let map = map
-                                .into_iter()
-                                .chain(std::iter::once((format!("{}:{}", current, val), line_no)))
-                                .collect();
-                            (map, Some(current))
-                        }
-                        _ => (map, Some(current)),
-                    }
-                }
-                None => (map, None),
-            }
-        },
-    );
-    map
+            let current = current_domain.as_ref()?;
+            let stripped = trimmed.trim_start_matches(',').trim().trim_end_matches(',');
+            let entry = strip_toml_string(stripped)
+                .filter(|val| *val != "]" && *val != "[")
+                .map(|val| (format!("{}:{}", current, val), line_no));
+            Some(entry)
+        })
+        .flatten()
+        .collect()
 }
 
 /// If `line` is a TOML key = value line, return the key.
