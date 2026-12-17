@@ -3,7 +3,7 @@
 //! Menu-bar status app: shows agent running/stopped and per-source access
 //! status.  Never displays OTP values.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,8 +23,8 @@ use otp_core::config::Config;
 #[derive(Debug, Parser)]
 #[command(name = "otp-menubar", version, about = "OTP Agent menu-bar status")]
 struct MenubarArgs {
-    /// Path to the config file. Paths in the file are used literally.
-    #[arg(short, long, value_name = "PATH", default_value = "config.toml")]
+    /// Path to the config file; `~/` is resolved with `home_dir`.
+    #[arg(short, long, value_name = "PATH", required = true)]
     config: PathBuf,
 }
 
@@ -32,6 +32,13 @@ fn main() {
     let args = match MenubarArgs::try_parse() {
         Ok(args) => args,
         Err(e) => e.exit(),
+    };
+    let cfg = match Config::load(&args.config) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            eprintln!("menubar: config load error ({e})");
+            std::process::exit(2);
+        }
     };
     #[allow(clippy::expect_used)]
     let event_loop = EventLoop::<()>::with_user_event()
@@ -42,7 +49,7 @@ fn main() {
 
     let proxy = event_loop.create_proxy();
 
-    let mut app = MenubarApp::new(&args.config, proxy);
+    let mut app = MenubarApp::new(cfg, proxy);
     #[allow(clippy::expect_used)]
     event_loop.run_app(&mut app).expect("event loop");
 }
@@ -55,11 +62,7 @@ struct MenubarApp {
 }
 
 impl MenubarApp {
-    fn new(config_path: &std::path::Path, proxy: EventLoopProxy<()>) -> Self {
-        let cfg = Config::load(config_path).unwrap_or_else(|e| {
-            eprintln!("menubar: config load error ({e})");
-            std::process::exit(2);
-        });
+    fn new(cfg: Config, proxy: EventLoopProxy<()>) -> Self {
         Self {
             tray: None,
             cfg,
@@ -265,15 +268,14 @@ fn current_epoch() -> i64 {
 }
 
 /// Gmail state from the configured token path: no network probe.
-fn derive_gmail_state(token_path: &std::path::Path) -> status::GmailState {
-    let path = token_path;
-    let Ok(meta) = std::fs::metadata(path) else {
+fn derive_gmail_state(token_path: &Path) -> status::GmailState {
+    let Ok(meta) = std::fs::metadata(token_path) else {
         return status::GmailState::NotConfigured;
     };
     if !meta.is_file() {
         return status::GmailState::NotConfigured;
     }
-    match std::fs::File::open(path) {
+    match std::fs::File::open(token_path) {
         Ok(_) => status::GmailState::Ok,
         Err(_) => status::GmailState::Unavailable,
     }

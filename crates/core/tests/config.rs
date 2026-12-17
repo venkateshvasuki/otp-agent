@@ -24,6 +24,10 @@ fn committed_config_file_loads() {
         cfg.resolve_path("~/test"),
         PathBuf::from(&cfg.home_dir).join("test")
     );
+    assert_eq!(cfg.resolve_path("~"), PathBuf::from(&cfg.home_dir));
+    assert_eq!(cfg.resolve_path("/absolute"), PathBuf::from("/absolute"));
+    assert_eq!(cfg.resolve_path("relative"), PathBuf::from("relative"));
+    assert_eq!(cfg.resolve_path("~user/test"), PathBuf::from("~user/test"));
 }
 
 #[test]
@@ -68,6 +72,7 @@ fn complete_config_file_changes_values() {
             "default_status_path = \"/tmp/custom-status.json\"",
         );
     std::fs::write(&config_path, user_toml).unwrap();
+    std::fs::set_permissions(&config_path, std::fs::Permissions::from_mode(0o600)).unwrap();
 
     let cfg = Config::load(Path::new(&config_path)).unwrap();
     assert_eq!(cfg.messages_limit, 200);

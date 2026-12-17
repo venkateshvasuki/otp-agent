@@ -26,14 +26,20 @@ run `./scripts/tlc.sh` to verify.
 
 ## Configuration
 
-All binaries read a complete TOML config file. Pass it explicitly with `--config` / `-c`:
+All binaries read a complete TOML config file. Pass it explicitly with `--config` / `-c`
+(the host defaults to `./config.toml`; installed and menu-bar launches should always pass
+an absolute path):
 
 ```shell
 otp-agent-host --config /absolute/path/to/config.toml get --domain example.com
 ```
 
-Set `home_dir` in the config. Paths in the config may use `~/`; it is expanded with
-`home_dir` only — no environment variable is read.
+Set `home_dir` to your actual home directory. Other configured paths may use `~/`; it is
+expanded with `home_dir` only — no environment variable is read.
+
+Existing `~/.config/otp-agent/config.toml` overrides are no longer read. Copy your values
+into a complete config file, then re-run `scripts/install-host.sh --config <path>` so Chrome's
+native-host wrapper embeds the new path.
 
 ## Full Disk Access
 
@@ -53,7 +59,7 @@ and the configured domain-to-alias registry (read-only). The app never displays 
 ```shell
 # Build and run the menu-bar app
 cargo build -p otp-menubar
-./target/debug/otp-menubar --config /absolute/path/to/config.toml
+./target/debug/otp-menubar --config /absolute/path/to/config.toml --config /absolute/path/to/config.toml
 ```
 
 The tray app probes source access on each refresh tick and writes its probe results to

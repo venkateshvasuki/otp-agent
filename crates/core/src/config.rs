@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! TOML configuration with committed defaults and optional user override.
+//! Complete TOML configuration loaded from the CLI-provided config file.
 
 use rustix::process::geteuid;
 use serde::Deserialize;
@@ -176,7 +176,7 @@ impl Config {
     #[allow(clippy::should_implement_trait)]
     #[allow(clippy::expect_used)]
     pub fn default() -> Self {
-        toml::from_str(COMMITTED_CONFIG).expect("committed config.toml must parse at compile time")
+        toml::from_str(COMMITTED_CONFIG).expect("committed config.toml must parse")
     }
 
     /// Load config from the path passed on the command line.
@@ -186,15 +186,24 @@ impl Config {
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = read_trusted_file(path, Config::default().config_max_bytes)
             .map_err(|e| ConfigError::Io(format!("{}: {e}", path.display())))?;
-        toml::from_str(&text)
-            .map_err(|e| ConfigError::Malformed(format!("{}: {e}", path.display())))
+        let cfg: Config = toml::from_str(&text)
+            .map_err(|e| ConfigError::Malformed(format!("{}: {e}", path.display())))?;
+
+        if cfg.home_dir.is_empty() || !PathBuf::from(&cfg.home_dir).is_absolute() {
+            return Err(ConfigError::Malformed(format!(
+                "{}: home_dir must be an absolute path",
+                path.display()
+            )));
+        }
+
+        Ok(cfg)
     }
 }
 
 /// Errors that can occur while loading configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
-    /// A user-owned file could not be read (missing dir, permissions, size).
+    /// A config file could not be read, was unsafe, or was too large.
     Io(String),
     /// A user-owned file was present but not valid TOML.
     Malformed(String),

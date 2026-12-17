@@ -46,7 +46,8 @@ fn map_trusted_error(e: TrustedFileError) -> OtpError {
 #[derive(Debug, Parser)]
 #[command(name = "otp-host", version, about = "Local-first OTP retrieval agent")]
 pub struct Cli {
-    /// Path to the config file. Paths in the file are used literally.
+    /// Path to the config file; `~/` is resolved with `home_dir`.
+    /// Defaults to `./config.toml`; installed hosts pass an absolute path.
     #[arg(
         short,
         long,
@@ -60,7 +61,7 @@ pub struct Cli {
     #[arg(long)]
     pub native: bool,
 
-    /// Extension origin supplied by Chrome in native mode.
+    /// Chrome passes the origin; parsed only so native mode accepts Chrome argv.
     #[arg(value_name = "ORIGIN")]
     pub origin: Option<String>,
 
@@ -303,6 +304,8 @@ mod tests {
         ])
         .expect("config before subcommand parses");
         assert_eq!(args.config, PathBuf::from("/tmp/first.toml"));
+        assert!(args.origin.is_none());
+        assert!(matches!(args.command, Some(Command::Get(_))));
 
         let args = Cli::try_parse_from([
             "otp-agent-host",
@@ -314,5 +317,12 @@ mod tests {
         ])
         .expect("config after subcommand parses");
         assert_eq!(args.config, PathBuf::from("/tmp/second.toml"));
+        assert!(args.origin.is_none());
+        assert!(matches!(
+            args.command,
+            Some(Command::Registry(RegistryArgs {
+                action: RegistryAction::Validate(_)
+            }))
+        ));
     }
 }

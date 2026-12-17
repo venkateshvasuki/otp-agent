@@ -22,14 +22,17 @@ CONFIG_PATH=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --extension-id)
+      if [[ -z "${2:-}" ]]; then echo "error: --extension-id requires a value"; exit 1; fi
       EXTENSION_ID="$2"
       shift 2
       ;;
     --binary-path)
+      if [[ -z "${2:-}" ]]; then echo "error: --binary-path requires a value"; exit 1; fi
       BINARY_PATH="$2"
       shift 2
       ;;
     --config)
+      if [[ -z "${2:-}" ]]; then echo "error: --config requires a value"; exit 1; fi
       CONFIG_PATH="$2"
       shift 2
       ;;
@@ -96,7 +99,7 @@ echo "→ Writing manifest to $DEST"
 WRAPPER_PATH="$CHROME_NATIVE_DIR/otp-agent-host-wrapper"
 cat > "$WRAPPER_PATH" <<'WRAPPER_EOF'
 #!/bin/sh
-exec OTP_AGENT_HOST_PATH --config OTP_AGENT_CONFIG_PATH --native "$@"
+exec "OTP_AGENT_HOST_PATH" --config "OTP_AGENT_CONFIG_PATH" --native "$@"
 WRAPPER_EOF
 sed -i '' "s|OTP_AGENT_HOST_PATH|$BINARY_PATH|g" "$WRAPPER_PATH"
 sed -i '' "s|OTP_AGENT_CONFIG_PATH|$CONFIG_PATH|g" "$WRAPPER_PATH"

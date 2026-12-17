@@ -1,7 +1,8 @@
 # OTP Agent configuration — this file is the single config source.
 # Every field is required. Paths may use ~/ and are expanded with home_dir.
 
-home_dir = "/Users/vasukivenkatesh"
+# Set this to your actual home directory. ~/ paths below resolve with it.
+home_dir = "/Users/you"
 
 otp_keywords = [
     "otp",
