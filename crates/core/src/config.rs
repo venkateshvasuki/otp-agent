@@ -6,7 +6,7 @@ use rustix::process::geteuid;
 use serde::Deserialize;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Default string value for the committed config path.
 const COMMITTED_CONFIG: &str = include_str!("../../../config.toml");
@@ -85,155 +85,87 @@ fn check_trusted_meta(
     Ok(())
 }
 
-/// Fully resolved OTP agent configuration.
+/// Complete OTP agent configuration.
 ///
-/// Every field has a committed default in `config.toml`; the user override
-/// file replaces fields it sets.  Behavior, keys and semantics are
-/// design-stable: only docs may change here without a design decision.
+/// The config file passed with `--config` must contain every field.
+/// `home_dir` expands the `~/` prefix in the other configured paths;
+/// no environment variable is read.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// User's home directory, read from config and used for `~/` paths.
+    pub home_dir: String,
     /// Substrings that mark a message as likely to contain an OTP.
-    #[serde(default)]
     pub otp_keywords: Vec<String>,
     /// Substrings that disqualify a candidate line.
-    #[serde(default)]
     pub non_otp_terms: Vec<String>,
     /// 2FA context markers that disqualify a candidate line.
-    #[serde(default)]
     pub non_otp_types: Vec<String>,
     /// Currency symbols stripped before number extraction.
-    #[serde(default)]
     pub currency_symbols: Vec<String>,
     /// Currency codes stripped before number extraction.
-    #[serde(default)]
     pub currency_codes: Vec<String>,
     /// Bytes of context kept around a candidate line.
-    #[serde(default)]
     pub context_window_bytes: usize,
     /// Sender aliases too broad to match a domain alone.
-    #[serde(default)]
     pub broad_aliases: Vec<String>,
     /// Maximum chat.db rows read per query.
-    #[serde(default)]
     pub messages_limit: i64,
     /// Seconds-vs-nanoseconds magnitude threshold for timestamp repair.
-    #[serde(default)]
     pub ns_threshold: i64,
     /// Maximum Native Messaging frame size, in bytes.
-    #[serde(default)]
     pub max_frame_size: u32,
     /// Native Messaging read/write deadline, in milliseconds.
-    #[serde(default = "default_native_timeout_ms")]
     pub native_timeout_ms: u64,
-    #[serde(default = "default_extension_wait_seconds")]
+    /// Extension-facing wait window, in seconds.
     pub extension_wait_seconds: u64,
     /// Upper bound on any retrieval's max age, in seconds.
-    #[serde(default = "default_server_max_age_seconds")]
     pub server_max_age_seconds: u64,
     /// Upper bound on any retrieval's wait window, in seconds.
-    #[serde(default = "default_server_max_wait_seconds")]
     pub server_max_wait_seconds: u64,
     /// Status-file age at which menu entries become "unknown", in seconds.
-    #[serde(default = "default_status_stale_seconds")]
     pub status_stale_seconds: u64,
     /// Menu-bar probe refresh interval, in seconds.
-    #[serde(default = "default_menubar_refresh_secs")]
     pub menubar_refresh_secs: u64,
     /// Gmail API request deadline, in seconds.
-    #[serde(default = "default_gmail_timeout_secs")]
     pub gmail_timeout_secs: u64,
     /// Maximum Gmail message body size accepted, in bytes.
-    #[serde(default = "default_gmail_max_body_bytes")]
     pub gmail_max_body_bytes: u64,
     /// Maximum `.emlx` message size accepted, in bytes.
-    #[serde(default = "default_mail_max_message_bytes")]
     pub mail_max_message_bytes: u64,
-    /// Maximum user config file size accepted, in bytes.
-    #[serde(default = "default_config_max_bytes")]
+    /// Maximum config file size accepted, in bytes.
     pub config_max_bytes: u64,
     /// Maximum domain registry file size accepted, in bytes.
-    #[serde(default = "default_registry_max_bytes")]
     pub registry_max_bytes: u64,
     /// Maximum Gmail OAuth token file size accepted, in bytes.
-    #[serde(default = "default_gmail_token_max_bytes")]
     pub gmail_token_max_bytes: u64,
     /// First retry backoff step, in seconds.
-    #[serde(default = "default_retry_initial_backoff_secs")]
     pub retry_initial_backoff_secs: u64,
     /// Default max message age when a request omits one, in seconds.
-    #[serde(default = "default_default_max_age_seconds")]
     pub default_max_age_seconds: u64,
     /// chat.db path used when a caller does not pass one.
-    #[serde(default)]
     pub default_db_path: String,
     /// Mail store root used when a caller does not pass one.
-    #[serde(default)]
     pub default_mail_path: String,
     /// Domain registry path used when a caller does not pass one.
-    #[serde(default)]
     pub default_registry_path: String,
     /// Gmail OAuth token path used when a caller does not pass one.
-    #[serde(default)]
     pub default_gmail_token_path: String,
-    #[serde(default)]
+    /// Status file path used by the host and menu-bar app.
     pub default_status_path: String,
 }
 
-fn default_native_timeout_ms() -> u64 {
-    30_000
-}
-
-fn default_extension_wait_seconds() -> u64 {
-    15
-}
-
-fn default_server_max_age_seconds() -> u64 {
-    86_400
-}
-
-fn default_status_stale_seconds() -> u64 {
-    30
-}
-
-fn default_menubar_refresh_secs() -> u64 {
-    3
-}
-
-fn default_gmail_timeout_secs() -> u64 {
-    10
-}
-
-fn default_gmail_max_body_bytes() -> u64 {
-    10 * 1024 * 1024
-}
-
-fn default_mail_max_message_bytes() -> u64 {
-    10 * 1024 * 1024
-}
-
-fn default_config_max_bytes() -> u64 {
-    1_048_576
-}
-
-fn default_registry_max_bytes() -> u64 {
-    1_048_576
-}
-
-fn default_gmail_token_max_bytes() -> u64 {
-    4_096
-}
-
-fn default_retry_initial_backoff_secs() -> u64 {
-    1
-}
-
-fn default_default_max_age_seconds() -> u64 {
-    180
-}
-
-fn default_server_max_wait_seconds() -> u64 {
-    300
+impl Config {
+    /// Resolve a configured path, expanding `~/` with `home_dir`.
+    pub fn resolve_path(&self, path: &str) -> PathBuf {
+        if path == "~" {
+            return PathBuf::from(&self.home_dir);
+        }
+        match path.strip_prefix("~/") {
+            Some(rest) => PathBuf::from(&self.home_dir).join(rest),
+            None => PathBuf::from(path),
+        }
+    }
 }
 
 impl Config {
@@ -249,10 +181,10 @@ impl Config {
 
     /// Load config from the path passed on the command line.
     ///
-    /// The file is read and parsed as-is; values are not merged with
-    /// committed defaults. Paths in the file are used literally.
+    /// The file is read and parsed as-is; no field merge is performed.
+    /// `~/` in configured paths is expanded with the config's `home_dir`.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        let text = read_trusted_file(path, default_config_max_bytes())
+        let text = read_trusted_file(path, Config::default().config_max_bytes)
             .map_err(|e| ConfigError::Io(format!("{}: {e}", path.display())))?;
         toml::from_str(&text)
             .map_err(|e| ConfigError::Malformed(format!("{}: {e}", path.display())))

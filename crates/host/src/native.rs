@@ -104,7 +104,11 @@ fn handle_request(payload: &str, cfg: &Config) -> RetrievalOutcome {
     match req.action {
         Action::GetOtp => {
             let outcome = execute_get_otp(&req, cfg);
-            crate::status::record_retrieval(&cfg.default_status_path, &req.domain, &outcome);
+            crate::status::record_retrieval(
+                &cfg.resolve_path(&cfg.default_status_path),
+                &req.domain,
+                &outcome,
+            );
             outcome
         }
     }
@@ -129,12 +133,13 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
         capped_req.wait_seconds = cfg.server_max_wait_seconds;
     }
 
-    let registry_path = &cfg.default_registry_path;
-    let registry = match load_registry(registry_path, cfg) {
+    let registry_path = cfg.resolve_path(&cfg.default_registry_path);
+    let registry = match load_registry(&registry_path, cfg) {
         Ok(r) => r,
         Err(e) => {
             eprintln!(
-                "native host: registry load failed at {registry_path}: {}",
+                "native host: registry load failed at {}: {}",
+                registry_path.display(),
                 e.message()
             );
             return RetrievalOutcome::failure(e);
@@ -221,28 +226,33 @@ fn is_retryable(outcome: &RetrievalOutcome) -> bool {
 }
 
 fn build_readers(cfg: &Config) -> Vec<Box<dyn SourceReader>> {
-    let db_path = &cfg.default_db_path;
-    let mail_path = &cfg.default_mail_path;
-    let token_path = &cfg.default_gmail_token_path;
+    let db_path = cfg.resolve_path(&cfg.default_db_path);
+    let mail_path = cfg.resolve_path(&cfg.default_mail_path);
+    let token_path = cfg.resolve_path(&cfg.default_gmail_token_path);
     vec![
-        Box::new(MessagesReader::new(db_path.to_string(), cfg.clone())) as Box<dyn SourceReader>,
+        Box::new(MessagesReader::new(
+            db_path.to_string_lossy().into_owned(),
+            cfg.clone(),
+        )) as Box<dyn SourceReader>,
         Box::new(MailReader::new(
-            mail_path.to_string(),
+            mail_path.to_string_lossy().into_owned(),
             cfg.mail_max_message_bytes,
         )) as Box<dyn SourceReader>,
-        Box::new(GmailReader::new(token_path.to_string(), cfg.clone())) as Box<dyn SourceReader>,
+        Box::new(GmailReader::new(
+            token_path.to_string_lossy().into_owned(),
+            cfg.clone(),
+        )) as Box<dyn SourceReader>,
     ]
 }
 
 /// Read and parse the registry file.
-fn load_registry(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpError> {
-    let toml_str =
-        read_trusted_file(Path::new(path), cfg.registry_max_bytes).map_err(|e| match e {
-            TrustedFileError::PermissionDenied | TrustedFileError::Unsafe => OtpError::AccessDenied,
-            TrustedFileError::NotFound | TrustedFileError::TooLarge | TrustedFileError::Io(_) => {
-                OtpError::InvalidRequest
-            }
-        })?;
+fn load_registry(path: &Path, cfg: &Config) -> Result<DomainRegistry, OtpError> {
+    let toml_str = read_trusted_file(path, cfg.registry_max_bytes).map_err(|e| match e {
+        TrustedFileError::PermissionDenied | TrustedFileError::Unsafe => OtpError::AccessDenied,
+        TrustedFileError::NotFound | TrustedFileError::TooLarge | TrustedFileError::Io(_) => {
+            OtpError::InvalidRequest
+        }
+    })?;
     DomainRegistry::load(&toml_str, cfg).map_err(|_| OtpError::InvalidRequest)
 }
 

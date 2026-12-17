@@ -5,7 +5,7 @@
 use otp_core::types::RetrievalOutcome;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn now_epoch() -> i64 {
@@ -16,8 +16,8 @@ fn now_epoch() -> i64 {
 }
 
 /// Record host contact and, on a sourced outcome, retrieval metadata.
-pub fn record_retrieval(status_path: &str, domain: &str, outcome: &RetrievalOutcome) {
-    let path = PathBuf::from(status_path);
+pub fn record_retrieval(status_path: &Path, domain: &str, outcome: &RetrievalOutcome) {
+    let path = status_path.to_path_buf();
     let mut doc = read_doc(&path);
     doc["host_last_seen_at"] = serde_json::json!(now_epoch());
     if let Some(source) = outcome.source {
@@ -96,7 +96,7 @@ mod tests {
         std::fs::write(&path, seed.to_string()).unwrap();
 
         let outcome = RetrievalOutcome::success("654321".into(), Some(Source::Mail));
-        record_retrieval(path.to_str().unwrap(), "accounts.example.com", &outcome);
+        record_retrieval(&path, "accounts.example.com", &outcome);
 
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("654321"));

@@ -2,10 +2,9 @@
 
 //! Status file model and atomic read/write for the menu-bar app.
 //!
-//! The status file lives at `~/.config/otp-agent/status.json`.  Writers
-//! follow a read-merge-write protocol with a unique temp file + atomic
-//! rename so readers always observe a consistent snapshot
-//! (docs/decisions/menu-bar.md).
+//! The status file path comes from config. Writers follow a read-merge-write
+//! protocol with a unique temp file + atomic rename so readers always observe
+//! a consistent snapshot (docs/decisions/menu-bar.md).
 
 use otp_core::types::Source;
 use serde::{Deserialize, Serialize};
@@ -92,8 +91,8 @@ pub struct RetrievalMeta {
 
 /// Read the current status document.  Returns a default-constructed
 /// (all `None`) document when the file is absent or unreadable.
-pub fn read(status_path: &str) -> StatusDoc {
-    read_at(Path::new(status_path))
+pub fn read(status_path: &Path) -> StatusDoc {
+    read_at(status_path)
 }
 
 /// Read the status document at `path`; a missing file is normal on first
@@ -120,8 +119,8 @@ fn read_at(path: &Path) -> StatusDoc {
 
 /// Write the tray-owned access block into the status file via
 /// read-merge-write under a unique temp file name.
-pub fn write_access(block: &AccessBlock, status_path: &str) {
-    write_access_at(block, Path::new(status_path));
+pub fn write_access(block: &AccessBlock, status_path: &Path) {
+    write_access_at(block, status_path);
 }
 
 /// Read-merge-write `block` into the file at `path`.  Only the `access`
@@ -189,30 +188,28 @@ fn atomic_write(path: &Path, json: &str) {
 }
 
 /// Probe file access for `chat.db` and return an `AccessState`.
-pub fn probe_messages(db_path: &str) -> AccessState {
+pub fn probe_messages(db_path: &Path) -> AccessState {
     probe_file(db_path)
 }
 
 /// Probe access to the Mail store directory.
-pub fn probe_mail(mail_root: &str) -> AccessState {
-    let path = PathBuf::from(mail_root);
-    if !path.is_dir() {
+pub fn probe_mail(mail_root: &Path) -> AccessState {
+    if !mail_root.is_dir() {
         return AccessState::Unavailable;
     }
     // Test read access by trying to list the directory.
-    match fs::read_dir(&path) {
+    match fs::read_dir(mail_root) {
         Ok(_) => AccessState::Ok,
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => AccessState::Denied,
         Err(_) => AccessState::Unavailable,
     }
 }
 
-fn probe_file(raw: &str) -> AccessState {
-    let path = PathBuf::from(raw);
+fn probe_file(path: &Path) -> AccessState {
     if !path.exists() {
         return AccessState::Unavailable;
     }
-    match fs::File::open(&path) {
+    match fs::File::open(path) {
         Ok(_) => AccessState::Ok,
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => AccessState::Denied,
         Err(_) => AccessState::Unavailable,

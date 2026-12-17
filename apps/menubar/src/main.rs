@@ -136,9 +136,9 @@ impl ApplicationHandler<()> for MenubarApp {
 
 impl MenubarApp {
     fn probe_and_write(&self) {
-        let messages = status::probe_messages(&self.cfg.default_db_path);
-        let mail = status::probe_mail(&self.cfg.default_mail_path);
-        let gmail = derive_gmail_state(&self.cfg.default_gmail_token_path);
+        let messages = status::probe_messages(&self.cfg.resolve_path(&self.cfg.default_db_path));
+        let mail = status::probe_mail(&self.cfg.resolve_path(&self.cfg.default_mail_path));
+        let gmail = derive_gmail_state(&self.cfg.resolve_path(&self.cfg.default_gmail_token_path));
         let now = current_epoch();
 
         let block = status::AccessBlock {
@@ -148,7 +148,10 @@ impl MenubarApp {
             probed_at: now,
         };
 
-        status::write_access(&block, &self.cfg.default_status_path);
+        status::write_access(
+            &block,
+            &self.cfg.resolve_path(&self.cfg.default_status_path),
+        );
     }
 
     fn refresh_menu(&mut self) {
@@ -192,7 +195,7 @@ fn add_menu_items(menu: Menu, labels: &Labels) -> Menu {
 }
 
 fn compute_labels(cfg: &Config) -> Labels {
-    let doc = status::read(&cfg.default_status_path);
+    let doc = status::read(&cfg.resolve_path(&cfg.default_status_path));
     let now = current_epoch();
     let stale_secs = cfg.status_stale_seconds;
 
@@ -212,7 +215,7 @@ fn compute_labels(cfg: &Config) -> Labels {
 }
 
 fn domain_labels(cfg: &Config) -> Vec<String> {
-    match registry_view::load(&cfg.default_registry_path, cfg) {
+    match registry_view::load(&cfg.resolve_path(&cfg.default_registry_path), cfg) {
         registry_view::RegistryView::Loaded(entries) => entries
             .into_iter()
             .map(|e| format!("{} → {}", e.hostname, e.aliases.join(", ")))
@@ -262,15 +265,15 @@ fn current_epoch() -> i64 {
 }
 
 /// Gmail state from the configured token path: no network probe.
-fn derive_gmail_state(token_path: &str) -> status::GmailState {
-    let path = std::path::PathBuf::from(token_path);
-    let Ok(meta) = std::fs::metadata(&path) else {
+fn derive_gmail_state(token_path: &std::path::Path) -> status::GmailState {
+    let path = token_path;
+    let Ok(meta) = std::fs::metadata(path) else {
         return status::GmailState::NotConfigured;
     };
     if !meta.is_file() {
         return status::GmailState::NotConfigured;
     }
-    match std::fs::File::open(&path) {
+    match std::fs::File::open(path) {
         Ok(_) => status::GmailState::Ok,
         Err(_) => status::GmailState::Unavailable,
     }
@@ -392,13 +395,10 @@ mod tests {
         let token = dir.join("gmail.token");
         std::fs::write(&token, b"{}").unwrap();
         // Absolute paths are used as configured.
-        assert_eq!(
-            derive_gmail_state(&token.to_string_lossy()),
-            status::GmailState::Ok
-        );
+        assert_eq!(derive_gmail_state(&token), status::GmailState::Ok);
 
         assert_eq!(
-            derive_gmail_state(&dir.join("missing.token").to_string_lossy()),
+            derive_gmail_state(&dir.join("missing.token")),
             status::GmailState::NotConfigured
         );
 
@@ -412,7 +412,7 @@ mod tests {
         // open really fails.
         if std::fs::File::open(&unreadable).is_err() {
             assert_eq!(
-                derive_gmail_state(&unreadable.to_string_lossy()),
+                derive_gmail_state(&unreadable),
                 status::GmailState::Unavailable
             );
         }
