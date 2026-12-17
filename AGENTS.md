@@ -90,9 +90,7 @@ test concurrently with theirs. (`cargo test` keeps its default test threads.)
   objects, arrays, `Set`s or `Map`s; produce new frozen values with `map`/`filter`/`reduce`/
   spread. Keep `for...of` read-only or use iterator methods. No module-level mutable state;
   platform-forced state lives in one `const` snapshot cell at the boundary.
-- **Enforcement:** the workspace lints deny `unused_mut`, `unnecessary_mut_passed`,
-  `needless_pass_by_ref_mut`, `useless_let_if_seq` and `mut_mut`, and forbid `mut_from_ref`.
-  No mutable bindings belong in code or tests, including JavaScript `let`/`var`.
+- **Enforcement:** the mutability lints in `Cargo.toml` and the clippy check enforce the Rust rules.
 
 ### Correctness and style
 
