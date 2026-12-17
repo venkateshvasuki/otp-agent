@@ -1,43 +1,13 @@
 #![forbid(unsafe_code)]
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use otp_core::config::Config;
 
-fn config_path_from_args(args: &[String]) -> String {
-    for pair in args.windows(2) {
-        if pair[0] == "--config" || pair[0] == "-c" {
-            return pair[1].clone();
-        }
-    }
-    for arg in args {
-        if let Some(path) = arg.strip_prefix("--config=") {
-            return path.to_string();
-        }
-        if let Some(path) = arg.strip_prefix("-c") {
-            if !path.is_empty() {
-                return path.to_string();
-            }
-        }
-    }
-    "config.toml".to_string()
-}
-
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--native") {
-        let config_path = config_path_from_args(&args);
-        let cfg = match Config::load(&config_path) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("config error: {e}");
-                std::process::exit(2);
-            }
-        };
-        otp_host::native::run_native_loop(&cfg);
-        return;
-    }
-
-    let cli = otp_host::cli::Cli::parse();
+    let cli = match otp_host::cli::Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => e.exit(),
+    };
 
     let cfg = match Config::load(&cli.config) {
         Ok(c) => c,
@@ -47,7 +17,17 @@ fn main() {
         }
     };
 
-    match cli.command {
+    if cli.native {
+        otp_host::native::run_native_loop(&cfg);
+        return;
+    }
+
+    let Some(command) = cli.command else {
+        let _ = otp_host::cli::Cli::command().print_help();
+        std::process::exit(2);
+    };
+
+    match command {
         otp_host::cli::Command::Get(args) => {
             if args.debug {
                 eprintln!(

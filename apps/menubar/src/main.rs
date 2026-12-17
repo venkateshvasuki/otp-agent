@@ -3,9 +3,11 @@
 //! Menu-bar status app: shows agent running/stopped and per-source access
 //! status.  Never displays OTP values.
 
+use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use clap::Parser;
 use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIconBuilder};
 use winit::application::ApplicationHandler;
@@ -17,23 +19,20 @@ mod status;
 
 use otp_core::config::Config;
 
-fn config_path_from_args() -> String {
-    let args: Vec<String> = std::env::args().collect();
-    for pair in args.windows(2) {
-        if pair[0] == "--config" || pair[0] == "-c" {
-            return pair[1].clone();
-        }
-    }
-    for arg in &args {
-        if let Some(path) = arg.strip_prefix("--config=") {
-            return path.to_string();
-        }
-    }
-    "config.toml".to_string()
+/// Arguments for the menu-bar status app.
+#[derive(Debug, Parser)]
+#[command(name = "otp-menubar", version, about = "OTP Agent menu-bar status")]
+struct MenubarArgs {
+    /// Path to the config file. Paths in the file are used literally.
+    #[arg(short, long, value_name = "PATH", default_value = "config.toml")]
+    config: PathBuf,
 }
 
 fn main() {
-    let config_path = config_path_from_args();
+    let args = match MenubarArgs::try_parse() {
+        Ok(args) => args,
+        Err(e) => e.exit(),
+    };
     #[allow(clippy::expect_used)]
     let event_loop = EventLoop::<()>::with_user_event()
         .build()
@@ -43,7 +42,7 @@ fn main() {
 
     let proxy = event_loop.create_proxy();
 
-    let mut app = MenubarApp::new(&config_path, proxy);
+    let mut app = MenubarApp::new(&args.config, proxy);
     #[allow(clippy::expect_used)]
     event_loop.run_app(&mut app).expect("event loop");
 }
@@ -56,7 +55,7 @@ struct MenubarApp {
 }
 
 impl MenubarApp {
-    fn new(config_path: &str, proxy: EventLoopProxy<()>) -> Self {
+    fn new(config_path: &std::path::Path, proxy: EventLoopProxy<()>) -> Self {
         let cfg = Config::load(config_path).unwrap_or_else(|e| {
             eprintln!("menubar: config load error ({e})");
             std::process::exit(2);

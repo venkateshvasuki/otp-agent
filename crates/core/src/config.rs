@@ -6,6 +6,7 @@ use rustix::process::geteuid;
 use serde::Deserialize;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::Path;
 
 /// Default string value for the committed config path.
 const COMMITTED_CONFIG: &str = include_str!("../../../config.toml");
@@ -38,7 +39,7 @@ impl std::fmt::Display for TrustedFileError {
 }
 
 /// Read a user-owned local trust file with ownership, mode and size checks.
-pub fn read_trusted_file(path: &str, max_bytes: u64) -> Result<String, TrustedFileError> {
+pub fn read_trusted_file(path: &Path, max_bytes: u64) -> Result<String, TrustedFileError> {
     let meta = std::fs::metadata(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => TrustedFileError::NotFound,
         std::io::ErrorKind::PermissionDenied => TrustedFileError::PermissionDenied,
@@ -250,10 +251,11 @@ impl Config {
     ///
     /// The file is read and parsed as-is; values are not merged with
     /// committed defaults. Paths in the file are used literally.
-    pub fn load(path: &str) -> Result<Self, ConfigError> {
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = read_trusted_file(path, default_config_max_bytes())
-            .map_err(|e| ConfigError::Io(format!("{path}: {e}")))?;
-        toml::from_str(&text).map_err(|e| ConfigError::Malformed(format!("{path}: {e}")))
+            .map_err(|e| ConfigError::Io(format!("{}: {e}", path.display())))?;
+        toml::from_str(&text)
+            .map_err(|e| ConfigError::Malformed(format!("{}: {e}", path.display())))
     }
 }
 

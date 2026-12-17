@@ -7,6 +7,7 @@
 //! a RetrievalOutcome frame to stdout.
 
 use std::io::{self, Read, Write};
+use std::path::Path;
 
 use otp_core::config::{read_trusted_file, Config, TrustedFileError};
 use otp_core::engine::{self, SourceReader};
@@ -235,12 +236,13 @@ fn build_readers(cfg: &Config) -> Vec<Box<dyn SourceReader>> {
 
 /// Read and parse the registry file.
 fn load_registry(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpError> {
-    let toml_str = read_trusted_file(path, cfg.registry_max_bytes).map_err(|e| match e {
-        TrustedFileError::PermissionDenied | TrustedFileError::Unsafe => OtpError::AccessDenied,
-        TrustedFileError::NotFound | TrustedFileError::TooLarge | TrustedFileError::Io(_) => {
-            OtpError::InvalidRequest
-        }
-    })?;
+    let toml_str =
+        read_trusted_file(Path::new(path), cfg.registry_max_bytes).map_err(|e| match e {
+            TrustedFileError::PermissionDenied | TrustedFileError::Unsafe => OtpError::AccessDenied,
+            TrustedFileError::NotFound | TrustedFileError::TooLarge | TrustedFileError::Io(_) => {
+                OtpError::InvalidRequest
+            }
+        })?;
     DomainRegistry::load(&toml_str, cfg).map_err(|_| OtpError::InvalidRequest)
 }
 

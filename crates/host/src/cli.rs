@@ -12,6 +12,7 @@ use otp_core::types::{Action, OtpRequest, RetrievalOutcome};
 use otp_readers::gmail::GmailReader;
 use otp_readers::mail::MailReader;
 use otp_readers::messages::MessagesReader;
+use std::path::{Path, PathBuf};
 use strum::{Display, EnumString};
 
 /// True when `domain` looks like a DNS hostname (no scheme, path or whitespace).
@@ -53,11 +54,19 @@ pub struct Cli {
         value_name = "PATH",
         default_value = "config.toml"
     )]
-    pub config: String,
+    pub config: PathBuf,
+
+    /// Run the Native Messaging stdio host.
+    #[arg(long)]
+    pub native: bool,
+
+    /// Extension origin supplied by Chrome in native mode.
+    #[arg(value_name = "ORIGIN")]
+    pub origin: Option<String>,
 
     /// The parsed subcommand.
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 /// CLI subcommands.
@@ -216,7 +225,8 @@ pub fn execute_get(args: &GetArgs, cfg: &Config) -> RetrievalOutcome {
 
 /// Read and parse the registry file, mapping IO errors to catalog strings.
 fn load_registry_file(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpError> {
-    let toml_str = read_trusted_file(path, cfg.registry_max_bytes).map_err(map_trusted_error)?;
+    let toml_str =
+        read_trusted_file(Path::new(path), cfg.registry_max_bytes).map_err(map_trusted_error)?;
 
     DomainRegistry::load(&toml_str, cfg).map_err(|_| OtpError::InvalidRequest)
 }
@@ -226,7 +236,7 @@ fn load_registry_file(path: &str, cfg: &Config) -> Result<DomainRegistry, OtpErr
 pub fn execute_validate(args: &ValidateArgs, cfg: &Config) -> Result<(), String> {
     let path = &args.path;
 
-    let toml_str = read_trusted_file(path, cfg.registry_max_bytes)
+    let toml_str = read_trusted_file(Path::new(path), cfg.registry_max_bytes)
         .map_err(|e| format!("cannot read {path}: {e}"))?;
 
     match DomainRegistry::load(&toml_str, cfg) {
@@ -251,5 +261,20 @@ mod tests {
                 .expect("variant has a clap value");
             assert_eq!(variant.to_string(), possible.get_name());
         }
+    }
+
+    #[test]
+    fn native_cli_parses_config_before_origin() {
+        let args = Cli::try_parse_from([
+            "otp-agent-host",
+            "--config",
+            "/tmp/otp-config.toml",
+            "--native",
+            "chrome-extension://abcdef/",
+        ])
+        .expect("native args parse");
+        assert!(args.native);
+        assert_eq!(args.config, PathBuf::from("/tmp/otp-config.toml"));
+        assert_eq!(args.origin.as_deref(), Some("chrome-extension://abcdef/"));
     }
 }

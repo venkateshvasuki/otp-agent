@@ -1,10 +1,11 @@
 use otp_core::config::{Config, ConfigError};
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 #[test]
 fn committed_config_file_loads() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config.toml");
-    let cfg = Config::load(path).unwrap();
+    let cfg = Config::load(Path::new(path)).unwrap();
     assert_eq!(cfg.otp_keywords.len(), 7);
     assert_eq!(cfg.non_otp_terms.len(), 8);
     assert_eq!(cfg.currency_symbols.len(), 4);
@@ -41,7 +42,7 @@ default_status_path = "/tmp/custom-status.json"
 "#;
     std::fs::write(&config_path, user_toml).unwrap();
 
-    let cfg = Config::load(config_path.to_str().unwrap()).unwrap();
+    let cfg = Config::load(Path::new(&config_path)).unwrap();
     assert_eq!(cfg.messages_limit, 200);
     assert_eq!(cfg.context_window_bytes, 40);
     assert_eq!(cfg.otp_keywords, vec!["otp", "code"]);
@@ -68,11 +69,11 @@ fn group_world_writable_config_is_rejected() {
     std::fs::write(&config_path, "messages_limit = 77\n").unwrap();
 
     std::fs::set_permissions(&config_path, std::fs::Permissions::from_mode(0o666)).unwrap();
-    assert!(Config::load(config_path.to_str().unwrap()).is_err());
+    assert!(Config::load(Path::new(&config_path)).is_err());
 
     std::fs::set_permissions(&config_path, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(
-        Config::load(config_path.to_str().unwrap())
+        Config::load(Path::new(&config_path))
             .unwrap()
             .messages_limit,
         77
@@ -88,7 +89,7 @@ fn oversized_config_is_rejected() {
     let config_path = dir.join("config.toml");
     let big = "#".repeat(Config::default().config_max_bytes as usize + 1);
     std::fs::write(&config_path, big).unwrap();
-    assert!(Config::load(config_path.to_str().unwrap()).is_err());
+    assert!(Config::load(Path::new(&config_path)).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -102,7 +103,7 @@ fn malformed_config_fails_closed() {
     let malformed = "not valid toml [][[}";
     std::fs::write(&config_path, malformed).unwrap();
 
-    let result = Config::load(config_path.to_str().unwrap());
+    let result = Config::load(Path::new(&config_path));
     assert!(
         matches!(result, Err(ConfigError::Malformed(_))),
         "malformed config must return ConfigError::Malformed"
@@ -113,6 +114,6 @@ fn malformed_config_fails_closed() {
 
 #[test]
 fn missing_config_is_an_error() {
-    let result = Config::load("/nonexistent/otp-agent/config.toml");
+    let result = Config::load(Path::new("/nonexistent/otp-agent/config.toml"));
     assert!(matches!(result, Err(ConfigError::Io(_))));
 }
