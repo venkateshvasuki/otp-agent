@@ -55,12 +55,13 @@ pub fn read_trusted_file(path: &Path, max_bytes: u64) -> Result<String, TrustedF
         std::io::ErrorKind::PermissionDenied => TrustedFileError::PermissionDenied,
         _ => TrustedFileError::Io(e.to_string()),
     })?;
-    let text = std::io::read_to_string(file.take(max_bytes.saturating_add(1))).map_err(|e| {
-        match e.kind() {
-            std::io::ErrorKind::PermissionDenied => TrustedFileError::PermissionDenied,
-            _ => TrustedFileError::Io(e.to_string()),
-        }
-    })?;
+    let text =
+        std::io::read_to_string(file.take(max_bytes.saturating_add(1))).map_err(|e| {
+            match e.kind() {
+                std::io::ErrorKind::PermissionDenied => TrustedFileError::PermissionDenied,
+                _ => TrustedFileError::Io(e.to_string()),
+            }
+        })?;
     if text.len() as u64 > max_bytes {
         return Err(TrustedFileError::TooLarge);
     }

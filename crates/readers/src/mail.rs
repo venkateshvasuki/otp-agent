@@ -97,7 +97,7 @@ impl<I: Iterator<Item = (String, Option<RawMessage>)>> Iterator for UniqueCandid
         let seen = &mut self.seen;
         self.inner
             .by_ref()
-            .find_map(|(key, msg)| seen.insert(key).then_some(msg)) // immutability-boundary: iterator owns dedup set
+            .find_map(|(key, msg)| seen.insert(key).then_some(msg)) // Iterator owns the dedup set.
     }
 }
 
