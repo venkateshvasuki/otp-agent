@@ -85,7 +85,7 @@ test concurrently with theirs. (`cargo test` keeps its default test threads.)
   keep one minimal `const`/`Cell`/`OnceCell` snapshot cell at that boundary and replace the
   value whole with a new frozen snapshot; never mutate fields of shared data.
 - **Tests follow the same rule.** Test fixtures and helpers use immutable bindings and pure
-  builders (`concat`, `HashMap::from`, `encode_frame`, `Promise.withResolvers`), never `let mut`.
+  builders (`concat`, `HashMap::from`, `encode_frame`, `makeDeferred`), never `let mut`.
 - **JavaScript/TypeScript:** use `const` only; never `let` or `var`. Never reassign or mutate
   objects, arrays, `Set`s or `Map`s; produce new frozen values with `map`/`filter`/`reduce`/
   spread. Keep `for...of` read-only or use iterator methods. No module-level mutable state;
