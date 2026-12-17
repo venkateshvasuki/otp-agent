@@ -46,7 +46,7 @@ fn map_trusted_error(e: TrustedFileError) -> OtpError {
 #[derive(Debug, Parser)]
 #[command(name = "otp-host", version, about = "Local-first OTP retrieval agent")]
 pub struct Cli {
-    /// Path to the config file; `~/` is resolved with `home_dir`.
+    /// Absolute path to the config file; `~/` is not expanded.
     /// Defaults to `./config.toml`; installed hosts pass an absolute path.
     #[arg(
         short,

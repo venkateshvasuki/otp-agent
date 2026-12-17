@@ -93,6 +93,33 @@ fn complete_config_file_changes_values() {
 }
 
 #[test]
+fn invalid_home_dir_is_rejected() {
+    for bad_home in ["", "relative/home"] {
+        let dir = std::env::temp_dir().join(format!(
+            "otp-test-home-{}-{}",
+            std::process::id(),
+            bad_home.replace('/', "_")
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("config.toml");
+        let bad_config = COMPLETE_CONFIG.replace(
+            "home_dir = \"/Users/you\"",
+            &format!("home_dir = \"{bad_home}\""),
+        );
+        std::fs::write(&config_path, bad_config).unwrap();
+        std::fs::set_permissions(&config_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let result = Config::load(Path::new(&config_path));
+        assert!(
+            matches!(result, Err(ConfigError::Malformed(_))),
+            "home_dir={bad_home:?} must be rejected"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
 fn partial_config_is_rejected() {
     let dir = std::env::temp_dir().join("otp-test-partial");
     let _ = std::fs::remove_dir_all(&dir);

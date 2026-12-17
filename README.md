@@ -59,7 +59,7 @@ and the configured domain-to-alias registry (read-only). The app never displays 
 ```shell
 # Build and run the menu-bar app
 cargo build -p otp-menubar
-./target/debug/otp-menubar --config /absolute/path/to/config.toml --config /absolute/path/to/config.toml
+./target/debug/otp-menubar --config /absolute/path/to/config.toml
 ```
 
 The tray app probes source access on each refresh tick and writes its probe results to

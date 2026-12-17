@@ -23,7 +23,7 @@ use otp_core::config::Config;
 #[derive(Debug, Parser)]
 #[command(name = "otp-menubar", version, about = "OTP Agent menu-bar status")]
 struct MenubarArgs {
-    /// Path to the config file; `~/` is resolved with `home_dir`.
+    /// Absolute path to the config file; `~/` is not expanded.
     #[arg(short, long, value_name = "PATH", required = true)]
     config: PathBuf,
 }
