@@ -17,17 +17,30 @@ fn now_epoch() -> i64 {
 
 /// Record host contact and, on a sourced outcome, retrieval metadata.
 pub fn record_retrieval(status_path: &Path, domain: &str, outcome: &RetrievalOutcome) {
-    let mut doc = read_doc(status_path);
-    doc["host_last_seen_at"] = serde_json::json!(now_epoch());
-    if let Some(source) = outcome.source {
-        doc["last_retrieval"] = serde_json::json!({
-            "domain": domain,
-            "source": source,
-            "candidate_count": usize::from(outcome.ok),
-            "ok": outcome.ok,
-            "at": now_epoch(),
-        });
-    }
+    let doc = read_doc(status_path);
+    let entries = doc
+        .as_object()
+        .into_iter()
+        .flat_map(|obj| obj.iter())
+        .filter(|(key, _)| key.as_str() != "host_last_seen_at" && key.as_str() != "last_retrieval")
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .chain(std::iter::once((
+            "host_last_seen_at".to_string(),
+            serde_json::json!(now_epoch()),
+        )))
+        .chain(outcome.source.map(|source| {
+            (
+                "last_retrieval".to_string(),
+                serde_json::json!({
+                    "domain": domain,
+                    "source": source,
+                    "candidate_count": usize::from(outcome.ok),
+                    "ok": outcome.ok,
+                    "at": now_epoch(),
+                }),
+            )
+        }));
+    let doc = serde_json::Value::Object(entries.collect());
     atomic_write(status_path, &doc.to_string());
 }
 
@@ -56,11 +69,11 @@ fn atomic_write(path: &Path, json: &str) {
         .create_new(true)
         .mode(0o600)
         .open(&tmp);
-    let mut file = match opened {
+    let file = match opened {
         Ok(f) => f,
         Err(_) => return,
     };
-    if file.write_all(json.as_bytes()).is_err() {
+    if (&file).write_all(json.as_bytes()).is_err() {
         let _ = std::fs::remove_file(&tmp);
         return;
     }

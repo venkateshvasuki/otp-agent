@@ -49,25 +49,26 @@ fn main() {
 
     let proxy = event_loop.create_proxy();
 
-    let mut app = MenubarApp::new(cfg, proxy);
     #[allow(clippy::expect_used)]
-    event_loop.run_app(&mut app).expect("event loop");
+    event_loop
+        .run_app(&mut MenubarApp::new(cfg, proxy))
+        .expect("event loop");
 }
 
 struct MenubarApp {
-    tray: Option<tray_icon::TrayIcon>,
+    tray: std::cell::OnceCell<tray_icon::TrayIcon>,
     cfg: Config,
     proxy: EventLoopProxy<()>,
-    last_refresh: Instant,
+    last_refresh: std::cell::Cell<Instant>,
 }
 
 impl MenubarApp {
     fn new(cfg: Config, proxy: EventLoopProxy<()>) -> Self {
         Self {
-            tray: None,
+            tray: std::cell::OnceCell::new(),
             cfg,
             proxy,
-            last_refresh: Instant::now(),
+            last_refresh: std::cell::Cell::new(Instant::now()),
         }
     }
 
@@ -107,7 +108,7 @@ impl ApplicationHandler<()> for MenubarApp {
                 .build()
                 .expect("tray icon creation");
 
-            self.tray = Some(tray);
+            let _ = self.tray.set(tray);
             self.start_timer();
 
             self.probe_and_write();
@@ -115,11 +116,11 @@ impl ApplicationHandler<()> for MenubarApp {
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
-        let elapsed = self.last_refresh.elapsed();
+        let elapsed = self.last_refresh.get().elapsed();
         if elapsed.as_secs() < self.cfg.menubar_refresh_secs {
             return;
         }
-        self.last_refresh = Instant::now();
+        self.last_refresh.set(Instant::now());
         self.probe_and_write();
         self.refresh_menu();
     }
@@ -157,11 +158,11 @@ impl MenubarApp {
         );
     }
 
-    fn refresh_menu(&mut self) {
+    fn refresh_menu(&self) {
         let labels = compute_labels(&self.cfg);
         let new_menu = add_menu_items(Menu::new(), &labels);
 
-        if let Some(ref tray) = self.tray {
+        if let Some(tray) = self.tray.get() {
             tray.set_menu(Some(Box::new(new_menu)));
         }
     }
@@ -286,24 +287,19 @@ fn make_dot_icon() -> Icon {
     let size: u32 = 16;
     let scale: u32 = 2;
     let pixels = size * scale;
-    let mut rgba = vec![0u8; (pixels * pixels * 4) as usize];
-
     let center = (pixels / 2) as i32;
     let radius = (pixels / 3) as i32;
 
-    for y in 0..pixels {
-        for x in 0..pixels {
-            let dx = x as i32 - center;
-            let dy = y as i32 - center;
-            if dx * dx + dy * dy <= radius * radius {
-                let i = ((y * pixels + x) * 4) as usize;
-                rgba[i] = 0;
-                rgba[i + 1] = 0;
-                rgba[i + 2] = 0;
-                rgba[i + 3] = 255;
-            }
-        }
-    }
+    let rgba: Vec<u8> = (0..pixels)
+        .flat_map(|y| {
+            (0..pixels).flat_map(move |x| {
+                let dx = x as i32 - center;
+                let dy = y as i32 - center;
+                let alpha = u8::from(dx * dx + dy * dy <= radius * radius) * 255;
+                [0, 0, 0, alpha]
+            })
+        })
+        .collect();
 
     Icon::from_rgba(rgba, pixels, pixels).expect("valid icon dimensions")
 }

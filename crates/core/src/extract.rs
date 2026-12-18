@@ -41,59 +41,59 @@ pub fn extract_codes(text: &str, cfg: &Config) -> Vec<ExtractedCode> {
         return vec![];
     }
 
-    let bytes = text.as_bytes();
-    let mut codes = Vec::new();
-    let mut i = 0;
+    digit_runs(text.as_bytes())
+        .filter(|&(start, end)| is_candidate(text, start, end, cfg))
+        .map(|(start, end)| ExtractedCode {
+            code: text[start..end].to_string(),
+        })
+        .collect()
+}
 
-    while i < bytes.len() {
-        if !bytes[i].is_ascii_digit() {
-            i += 1;
-            continue;
-        }
+/// Byte ranges of every maximal ASCII-digit run in `bytes`.
+fn digit_runs(bytes: &[u8]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let starts = std::iter::successors(
+        bytes.iter().position(|b| b.is_ascii_digit()),
+        move |&start| {
+            let end = start
+                + bytes[start..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit())
+                    .count();
+            bytes[end..]
+                .iter()
+                .position(|b| b.is_ascii_digit())
+                .map(|p| end + p)
+        },
+    );
+    starts.map(move |start| {
+        let end = start
+            + bytes[start..]
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+        (start, end)
+    })
+}
 
-        let start = i;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
-        }
-
-        let len = i - start;
-        if !(4..=8).contains(&len) {
-            continue;
-        }
-
-        let digits = &text[start..i];
-
-        if dates_like_yyyymmdd(digits) {
-            continue;
-        }
-
-        if currency_prefix(text, start, cfg) {
-            continue;
-        }
-
-        if is_part_of_phone_group(text, start, i) {
-            continue;
-        }
-
-        if is_date_pattern(text, start, i) {
-            continue;
-        }
-
-        let ctx_start = ctx_window_start(text, start, cfg.context_window_bytes);
-        let ctx_end = ceil_char_boundary(
-            text,
-            i.saturating_add(cfg.context_window_bytes).min(text.len()),
-        );
-        if non_otp_term_nearby(&text[ctx_start..ctx_end], cfg) {
-            continue;
-        }
-
-        codes.push(ExtractedCode {
-            code: digits.to_string(),
-        });
+fn is_candidate(text: &str, start: usize, end: usize, cfg: &Config) -> bool {
+    let len = end - start;
+    if !(4..=8).contains(&len) {
+        return false;
     }
-
-    codes
+    let digits = &text[start..end];
+    if dates_like_yyyymmdd(digits)
+        || currency_prefix(text, start, cfg)
+        || is_part_of_phone_group(text, start, end)
+        || is_date_pattern(text, start, end)
+    {
+        return false;
+    }
+    let ctx_start = ctx_window_start(text, start, cfg.context_window_bytes);
+    let ctx_end = ceil_char_boundary(
+        text,
+        end.saturating_add(cfg.context_window_bytes).min(text.len()),
+    );
+    !non_otp_term_nearby(&text[ctx_start..ctx_end], cfg)
 }
 
 /// Returns the window-start byte offset, floored to a char boundary.
@@ -104,20 +104,17 @@ fn ctx_window_start(text: &str, start: usize, ctx_bytes: usize) -> usize {
 
 /// Walk backward from `pos` to a char boundary (or 0).
 fn floor_char_boundary(text: &str, pos: usize) -> usize {
-    let mut p = pos.min(text.len());
-    while p > 0 && !text.is_char_boundary(p) {
-        p -= 1;
-    }
-    p
+    (0..=pos.min(text.len()))
+        .rev()
+        .find(|&p| text.is_char_boundary(p))
+        .unwrap_or(0)
 }
 
 /// Walk forward from `pos` to the next char boundary (or text.len()).
 fn ceil_char_boundary(text: &str, pos: usize) -> usize {
-    let mut p = pos;
-    while p < text.len() && !text.is_char_boundary(p) {
-        p += 1;
-    }
-    p
+    (pos.min(text.len())..=text.len())
+        .find(|&p| text.is_char_boundary(p))
+        .unwrap_or(text.len())
 }
 
 fn dates_like_yyyymmdd(digits: &str) -> bool {

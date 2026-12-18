@@ -45,24 +45,20 @@ pub fn retrieve(
         wait_seconds: req.wait_seconds,
     };
 
-    let mut msgs: Vec<RawMessage> = Vec::new();
-
-    if !readers.is_empty() {
-        let results = read_sources(readers, &window);
-        let mut any_ok = false;
-        let mut last_err: Option<OtpError> = None;
-
-        for res in results {
-            match res {
-                Ok(mut batch) => {
-                    any_ok = true;
-                    msgs.append(&mut batch);
-                }
-                Err(e) => {
-                    last_err = Some(e);
-                }
-            }
-        }
+    let msgs = if readers.is_empty() {
+        Vec::new()
+    } else {
+        let (collected, any_ok, last_err) = read_sources(readers, &window).into_iter().fold(
+            (Vec::new(), false, None),
+            |(msgs, any_ok, last_err), res| match res {
+                Ok(batch) => (
+                    msgs.into_iter().chain(batch).collect::<Vec<_>>(),
+                    true,
+                    last_err,
+                ),
+                Err(e) => (msgs, any_ok, Some(e)),
+            },
+        );
 
         if !any_ok {
             // One reader that failed always carries its own error; the folded
@@ -73,37 +69,71 @@ pub fn retrieve(
             };
             return RetrievalOutcome::failure(err);
         }
-    }
+        collected
+    };
 
     let now = current_epoch();
-    let mut fresh_codes: HashSet<String> = HashSet::new();
-    let mut fresh_source: Option<Source> = None;
-    let mut any_domain_match = false;
-    let mut any_expired = false;
+    let state = msgs.iter().fold(
+        GatherState {
+            fresh_codes: HashSet::new(),
+            fresh_source: None,
+            any_domain_match: false,
+            any_expired: false,
+        },
+        |state, msg| gather_message(state, msg, aliases, now, max_age, cfg),
+    );
 
-    for msg in &msgs {
-        if !DomainRegistry::alias_matches(&msg.sender, aliases) {
-            continue;
-        }
-        any_domain_match = true;
-
-        let age = now.saturating_sub(msg.received_at) as u64;
-        if age <= max_age {
-            for extracted in extract_codes(&msg.body, cfg) {
-                if fresh_codes.insert(extracted.code) {
-                    fresh_source.get_or_insert(msg.source);
-                }
-            }
-        } else if !extract_codes(&msg.body, cfg).is_empty() {
-            any_expired = true;
-        }
-    }
-
-    if !any_domain_match {
+    if !state.any_domain_match {
         return RetrievalOutcome::failure(OtpError::NoMatchingOtp);
     }
 
-    classify(fresh_codes, fresh_source, any_expired)
+    classify(state.fresh_codes, state.fresh_source, state.any_expired)
+}
+
+struct GatherState {
+    fresh_codes: HashSet<String>,
+    fresh_source: Option<Source>,
+    any_domain_match: bool,
+    any_expired: bool,
+}
+
+fn gather_message(
+    state: GatherState,
+    msg: &RawMessage,
+    aliases: &[String],
+    now: i64,
+    max_age: u64,
+    cfg: &Config,
+) -> GatherState {
+    if !DomainRegistry::alias_matches(&msg.sender, aliases) {
+        return state;
+    }
+    let age = now.saturating_sub(msg.received_at) as u64;
+    let extracted = extract_codes(&msg.body, cfg);
+    if age <= max_age {
+        let source = state.fresh_source.or_else(|| {
+            extracted
+                .iter()
+                .any(|c| !state.fresh_codes.contains(&c.code))
+                .then_some(msg.source)
+        });
+        GatherState {
+            fresh_codes: state
+                .fresh_codes
+                .into_iter()
+                .chain(extracted.into_iter().map(|e| e.code))
+                .collect(),
+            fresh_source: source,
+            any_domain_match: true,
+            any_expired: state.any_expired,
+        }
+    } else {
+        GatherState {
+            any_expired: state.any_expired || !extracted.is_empty(),
+            any_domain_match: true,
+            ..state
+        }
+    }
 }
 
 /// Query every reader concurrently, returning one result per reader.

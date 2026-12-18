@@ -1,14 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 describe("background service worker", () => {
-  /** @type {(message: unknown, sender: unknown, sendResponse: (r: unknown) => void) => boolean} */
-  let listener;
+  /** @type {{ listener: (message: unknown, sender: unknown, sendResponse: (r: unknown) => void) => boolean }} */
+  const harness = { listener: null };
 
   beforeEach(async () => {
     globalThis.chrome = {
       runtime: {
         onMessage: {
-          addListener: vi.fn((fn) => { listener = fn; }),
+          addListener: vi.fn((fn) => { harness.listener = fn; }),
         },
         sendNativeMessage: vi.fn(),
       },
@@ -28,7 +28,7 @@ describe("background service worker", () => {
       ...senderOverrides,
     };
     return new Promise((resolve) => {
-      listener(message, sender, resolve);
+      harness.listener(message, sender, resolve);
     });
   }
 

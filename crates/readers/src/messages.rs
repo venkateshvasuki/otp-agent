@@ -68,10 +68,16 @@ pub fn query_messages(
         MESSAGES_SQL_TEXT_ONLY
     };
 
-    let mut stmt = conn
+    type MessageRow = (
+        Option<String>,
+        Option<Vec<u8>>,
+        Option<String>,
+        i64,
+        Option<String>,
+    );
+    let rows: Vec<Result<MessageRow, rusqlite::Error>> = conn
         .prepare(query)
-        .map_err(|_| OtpError::MessagesDbUnavailable)?;
-    let rows = stmt
+        .map_err(|_| OtpError::MessagesDbUnavailable)?
         .query_map(
             rusqlite::named_params! {
                 ":cutoff_s": cutoff_apple,
@@ -86,18 +92,16 @@ pub fn query_messages(
                 Ok((text, body, service, date, sender_raw))
             },
         )
-        .map_err(|_| OtpError::MessagesDbUnavailable)?;
+        .map_err(|_| OtpError::MessagesDbUnavailable)?
+        .collect();
 
-    let mut messages = Vec::new();
-    for row in rows {
-        let (text, body, service, date, sender_raw) = match row {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-        if let Some(msg) = row_to_message(text, body, service, date, sender_raw, cfg, cutoff_unix) {
-            messages.push(msg);
-        }
-    }
+    let messages = rows
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter_map(|(text, body, service, date, sender_raw)| {
+            row_to_message(text, body, service, date, sender_raw, cfg, cutoff_unix)
+        })
+        .collect();
 
     Ok(messages)
 }
@@ -131,14 +135,11 @@ fn table_has_column(
     table: &str,
     column: &str,
 ) -> rusqlite::Result<bool> {
-    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info(?1)")?;
-    let names = stmt.query_map([table], |row| row.get::<_, String>(0))?;
-    for name in names {
-        if name?.eq_ignore_ascii_case(column) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let names: rusqlite::Result<Vec<String>> = conn
+        .prepare("SELECT name FROM pragma_table_info(?1)")?
+        .query_map([table], |row| row.get::<_, String>(0))?
+        .collect();
+    Ok(names?.iter().any(|name| name.eq_ignore_ascii_case(column)))
 }
 
 fn row_to_message(

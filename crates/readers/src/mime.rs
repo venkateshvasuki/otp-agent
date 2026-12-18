@@ -109,55 +109,47 @@ struct MimePart {
 /// part into its own header block + body.
 fn split_multipart_parts(body: &[u8], boundary: &str) -> Vec<MimePart> {
     let delim = format!("--{}", boundary);
-    let delim_bytes = delim.as_bytes();
-    let close_delim = format!("--{}--", boundary);
-    let close_bytes = close_delim.as_bytes();
-
-    let mut parts: Vec<MimePart> = Vec::new();
-
-    let pos = match memmem(body, delim_bytes) {
-        Some(p) => p,
-        None => return parts,
+    let Some(pos) = memmem(body, delim.as_bytes()) else {
+        return Vec::new();
     };
-    let mut start = pos + delim_bytes.len();
-    start = skip_crlf(body, start);
+    let start = skip_crlf(body, pos + delim.len());
+    collect_multipart_parts(body, boundary, start)
+}
 
-    while start < body.len() {
-        let remaining = &body[start..];
+fn collect_multipart_parts(body: &[u8], boundary: &str, start: usize) -> Vec<MimePart> {
+    if start >= body.len() {
+        return Vec::new();
+    }
+    let delim = format!("--{}", boundary);
+    let delim_bytes = delim.as_bytes();
+    let close_bytes = format!("--{}--", boundary).into_bytes();
+    let remaining = &body[start..];
+    let next_delim = memmem(remaining, delim_bytes);
+    let found_close = next_delim.is_some_and(|p| remaining[p..].starts_with(&close_bytes));
 
-        let next_delim = memmem(remaining, delim_bytes);
-        let found_close = next_delim.is_some_and(|p| remaining[p..].starts_with(close_bytes));
+    let parse = |slice: &[u8]| {
+        split_headers_body(strip_trailing_crlf(slice))
+            .map(|(headers, body)| MimePart {
+                headers,
+                body: body.to_vec(),
+            })
+            .into_iter()
+    };
 
-        match next_delim {
-            Some(p) => {
-                let part_slice = strip_trailing_crlf(&remaining[..p]);
-                if let Some((h, b)) = split_headers_body(part_slice) {
-                    parts.push(MimePart {
-                        headers: h,
-                        body: b.to_vec(),
-                    });
-                }
-                if found_close {
-                    break;
-                }
-                start += p + delim_bytes.len();
-                start = skip_crlf(body, start);
-            }
-            None => {
-                // No more delimiters; treat remaining bytes as the last part.
-                let part_slice = strip_trailing_crlf(remaining);
-                if let Some((h, b)) = split_headers_body(part_slice) {
-                    parts.push(MimePart {
-                        headers: h,
-                        body: b.to_vec(),
-                    });
-                }
-                break;
+    match next_delim {
+        Some(p) => {
+            let first = parse(&remaining[..p]);
+            if found_close {
+                first.collect()
+            } else {
+                let next_start = skip_crlf(body, start + p + delim_bytes.len());
+                first
+                    .chain(collect_multipart_parts(body, boundary, next_start))
+                    .collect()
             }
         }
+        None => parse(remaining).collect(),
     }
-
-    parts
 }
 
 /// Decode a single text part: transfer encoding then charset.
@@ -170,31 +162,40 @@ fn decode_text_part(headers: &[u8], body: &[u8], content_type: &str) -> String {
 
 /// Prefer text/plain, fall back to text/html stripped.
 fn find_best_text(parts: &[MimePart]) -> Option<String> {
-    let mut html_text: Option<String> = None;
-
-    for part in parts {
-        let ct = get_header(&part.headers, "content-type");
-        let ct_lower = ct.as_deref().map(|s| s.to_lowercase());
-
-        if let Some(ref ct) = ct_lower {
-            if ct.starts_with("text/") {
-                let text = decode_text_part(&part.headers, &part.body, ct);
-                let trimmed = text.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-
-                if ct.starts_with("text/plain") {
-                    return Some(trimmed.to_string());
-                }
-                if ct.starts_with("text/html") && html_text.is_none() {
-                    html_text = Some(strip_html(trimmed));
-                }
-            }
-        }
+    enum Kind {
+        Plain,
+        Html,
+        Other,
     }
 
-    html_text
+    let text_part = |part: &MimePart| -> Option<(Kind, String)> {
+        let ct = get_header(&part.headers, "content-type")?;
+        let ct_lower = ct.to_lowercase();
+        if !ct_lower.starts_with("text/") {
+            return None;
+        }
+        let text = decode_text_part(&part.headers, &part.body, &ct);
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let kind = if ct_lower.starts_with("text/plain") {
+            Kind::Plain
+        } else if ct_lower.starts_with("text/html") {
+            Kind::Html
+        } else {
+            Kind::Other
+        };
+        Some((kind, trimmed.to_string()))
+    };
+
+    let decoded: Vec<(Kind, String)> = parts.iter().filter_map(text_part).collect();
+    if let Some((_, text)) = decoded.iter().find(|(kind, _)| matches!(kind, Kind::Plain)) {
+        return Some(text.clone());
+    }
+    decoded
+        .into_iter()
+        .find_map(|(kind, text)| matches!(kind, Kind::Html).then(|| strip_html(&text)))
 }
 
 fn decode_transfer(body: &[u8], encoding: Option<&str>) -> Vec<u8> {
@@ -217,91 +218,107 @@ fn bytes_to_string(bytes: &[u8], charset: Option<&str>) -> String {
 /// Standard base64 decoder (no URL-safe mapping).
 /// Public so the Gmail reader can feed it url-decoded input.
 pub fn decode_base64(input: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len() * 3 / 4);
-    let mut buf: u32 = 0;
-    let mut bits: u32 = 0;
+    let values: Vec<u8> = input
+        .iter()
+        .take_while(|&&b| b != b'=')
+        .filter_map(|&b| base64_value(b))
+        .collect();
 
-    for &b in input {
-        if b.is_ascii_whitespace() {
-            continue;
-        }
-        let val = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => break,
-            _ => continue,
-        };
-        buf = (buf << 6) | val as u32;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buf >> bits) as u8);
-            buf &= (1 << bits) - 1;
-        }
+    values
+        .chunks(4)
+        .flat_map(|chunk| {
+            let (bytes, len) = decode_base64_chunk(chunk);
+            (0..len).map(move |i| bytes[i])
+        })
+        .collect()
+}
+
+fn base64_value(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
     }
+}
 
-    out
+fn decode_base64_chunk(chunk: &[u8]) -> ([u8; 3], usize) {
+    match chunk {
+        [a, b, c, d] => (
+            [
+                (a << 2) | (b >> 4),
+                ((b & 0x0F) << 4) | (c >> 2),
+                ((c & 0x03) << 6) | d,
+            ],
+            3,
+        ),
+        [a, b, c] => ([(a << 2) | (b >> 4), ((b & 0x0F) << 4) | (c >> 2), 0], 2),
+        [a, b] => ([(a << 2) | (b >> 4), 0, 0], 1),
+        _ => ([0; 3], 0),
+    }
 }
 
 fn decode_quoted_printable(input: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len());
-    let mut i = 0;
+    std::iter::successors(Some(0usize), move |&pos| {
+        qp_step(input, pos).and_then(|(next, _, _)| (next < input.len()).then_some(next))
+    })
+    .filter_map(move |pos| qp_step(input, pos))
+    .flat_map(|(_, bytes, len)| bytes.into_iter().take(len))
+    .collect()
+}
 
-    while i < input.len() {
-        if input[i] == b'=' {
-            if i + 2 < input.len() {
-                if input[i + 1] == b'\r' && input[i + 2] == b'\n' {
-                    i += 3;
-                    continue;
-                }
-                if input[i + 1] == b'\n' {
-                    i += 2;
-                    continue;
-                }
-                let hi = input[i + 1];
-                let lo = input[i + 2];
-                if hi.is_ascii_hexdigit() && lo.is_ascii_hexdigit() {
-                    let hex_val = |b: u8| -> u8 {
-                        match b {
-                            b'0'..=b'9' => b - b'0',
-                            b'a'..=b'f' => b - b'a' + 10,
-                            b'A'..=b'F' => b - b'A' + 10,
-                            _ => 0,
-                        }
-                    };
-                    out.push(hex_val(hi) << 4 | hex_val(lo));
-                    i += 3;
-                    continue;
-                }
-            }
-            out.push(b'=');
-            i += 1;
-        } else {
-            out.push(input[i]);
-            i += 1;
+/// Decodes one quoted-printable token at `pos`: next offset, output bytes, count.
+fn qp_step(input: &[u8], pos: usize) -> Option<(usize, [u8; 2], usize)> {
+    let b = *input.get(pos)?;
+    if b != b'=' {
+        return Some((pos + 1, [b, 0], 1));
+    }
+    if pos + 2 < input.len() {
+        let b1 = input[pos + 1];
+        let b2 = input[pos + 2];
+        if b1 == b'\r' && b2 == b'\n' {
+            return Some((pos + 3, [0; 2], 0));
+        }
+        if b1 == b'\n' {
+            return Some((pos + 2, [0; 2], 0));
+        }
+        if let (Some(h), Some(l)) = (hex_value(b1), hex_value(b2)) {
+            return Some((pos + 3, [(h << 4) | l, 0], 1));
         }
     }
+    Some((pos + 1, [b'=', 0], 1))
+}
 
-    out
+fn hex_value(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn strip_html(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut in_tag = false;
+    let stripped: String = html
+        .chars()
+        .scan(false, |in_tag, ch| match ch {
+            '<' => {
+                *in_tag = true;
+                Some(None)
+            }
+            '>' => {
+                *in_tag = false;
+                Some(None)
+            }
+            _ if !*in_tag => Some(Some(ch)),
+            _ => Some(None),
+        })
+        .flatten()
+        .collect();
 
-    for ch in html.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
-        }
-    }
-
-    let out = out
+    let out = stripped
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&amp;", "&")
@@ -342,14 +359,11 @@ fn strip_trailing_crlf(data: &[u8]) -> &[u8] {
 }
 
 fn skip_crlf(data: &[u8], pos: usize) -> usize {
-    let mut p = pos;
-    if p < data.len() && data[p] == b'\r' {
-        p += 1;
+    match (data.get(pos), data.get(pos + 1)) {
+        (Some(b'\r'), Some(b'\n')) => pos + 2,
+        (Some(b'\r'), _) | (Some(b'\n'), _) => pos + 1,
+        _ => pos,
     }
-    if p < data.len() && data[p] == b'\n' {
-        p += 1;
-    }
-    p
 }
 
 #[cfg(test)]
@@ -477,9 +491,11 @@ mod tests {
     #[test]
     fn decode_latin1_charsets() {
         for charset in ["iso-8859-1", "latin1"] {
-            let mut raw =
-                format!("Content-Type: text/plain; charset={}\r\n\r\ncaf", charset).into_bytes();
-            raw.push(0xE9);
+            let raw = [
+                format!("Content-Type: text/plain; charset={}\r\n\r\ncaf", charset).into_bytes(),
+                vec![0xE9],
+            ]
+            .concat();
             let result = decode_body(&raw);
             assert_eq!(result.as_deref(), Some("café"));
         }
@@ -495,9 +511,12 @@ mod tests {
     #[test]
     fn invalid_utf8_with_unknown_charset_uses_lossy() {
         // 0xFF is invalid UTF-8; lossy replaces it with U+FFFD
-        let mut raw = b"Content-Type: text/plain; charset=windows-1252\r\n\r\n".to_vec();
-        raw.push(0xFF);
-        raw.extend_from_slice(b"abc");
+        let raw = [
+            b"Content-Type: text/plain; charset=windows-1252\r\n\r\n".as_slice(),
+            &[0xFF],
+            b"abc",
+        ]
+        .concat();
         let result = decode_body(&raw);
         assert!(result.unwrap().contains('\u{FFFD}'));
     }

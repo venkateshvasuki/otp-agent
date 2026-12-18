@@ -64,40 +64,33 @@ fn extract_email_domain(email: &str) -> Option<&str> {
 /// number. Also maps `"key:value"` pairs to the line of the value within
 /// an array of strings.
 fn build_line_map(toml_str: &str) -> std::collections::HashMap<String, usize> {
-    let mut map = std::collections::HashMap::new();
-    let mut current_domain: Option<String> = None;
-
-    for (idx, line) in toml_str.lines().enumerate() {
-        let line_no = idx + 1;
-        let trimmed = line.trim();
-
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        // Any table header ends the current domain's value context.
-        if trimmed.starts_with('[') {
-            current_domain = None;
-            continue;
-        }
-
-        if let Some(domain_key) = extract_toml_key(trimmed) {
-            current_domain = Some(domain_key.clone());
-            map.insert(domain_key, line_no);
-            continue;
-        }
-
-        if let Some(current) = &current_domain {
-            let stripped = trimmed.trim_start_matches(',').trim().trim_end_matches(',');
-            if let Some(val) = strip_toml_string(stripped) {
-                // A quoted "]" / "[" parses as a string but is never an alias.
-                if val != "]" && val != "[" {
-                    map.insert(format!("{}:{}", current, val), line_no);
-                }
+    toml_str
+        .lines()
+        .enumerate()
+        .scan(None::<String>, |current_domain, (idx, line)| {
+            let line_no = idx + 1;
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                return Some(None);
             }
-        }
-    }
-
-    map
+            // Any table header ends the current domain's value context.
+            if trimmed.starts_with('[') {
+                *current_domain = None;
+                return Some(None);
+            }
+            if let Some(domain_key) = extract_toml_key(trimmed) {
+                *current_domain = Some(domain_key.clone());
+                return Some(Some((domain_key, line_no)));
+            }
+            let current = current_domain.as_ref()?;
+            let stripped = trimmed.trim_start_matches(',').trim().trim_end_matches(',');
+            let entry = strip_toml_string(stripped)
+                .filter(|val| *val != "]" && *val != "[")
+                .map(|val| (format!("{}:{}", current, val), line_no));
+            Some(entry)
+        })
+        .flatten()
+        .collect()
 }
 
 /// If `line` is a TOML key = value line, return the key.
@@ -149,36 +142,38 @@ fn load_entry(
         line: key_line,
     })?;
 
-    let mut normalized_aliases: Vec<String> = Vec::new();
-    for alias in aliases {
-        let alias_str = alias.as_str().ok_or_else(|| RegistryError::InvalidShape {
-            msg: "alias must be a string".into(),
-            line: key_line,
-        })?;
-
-        let alias_trimmed = alias_str.trim();
-        if alias_trimmed.is_empty() {
-            return Err(RegistryError::InvalidShape {
-                msg: "alias must not be empty or whitespace".into(),
+    let normalized_aliases: Vec<String> = aliases
+        .iter()
+        .map(|alias| {
+            let alias_str = alias.as_str().ok_or_else(|| RegistryError::InvalidShape {
+                msg: "alias must be a string".into(),
                 line: key_line,
-            });
-        }
+            })?;
 
-        let alias_lower = alias_trimmed.to_lowercase();
+            let alias_trimmed = alias_str.trim();
+            if alias_trimmed.is_empty() {
+                return Err(RegistryError::InvalidShape {
+                    msg: "alias must not be empty or whitespace".into(),
+                    line: key_line,
+                });
+            }
 
-        if cfg.broad_aliases.iter().any(|a| a == &alias_lower) {
-            let alias_line = line_map
-                .get(&format!("{}:{}", key, alias_trimmed))
-                .copied()
-                .or(key_line);
-            return Err(RegistryError::BroadAliasRejected {
-                alias: alias_trimmed.to_string(),
-                line: alias_line,
-            });
-        }
+            let alias_lower = alias_trimmed.to_lowercase();
 
-        normalized_aliases.push(alias_lower);
-    }
+            if cfg.broad_aliases.iter().any(|a| a == &alias_lower) {
+                let alias_line = line_map
+                    .get(&format!("{}:{}", key, alias_trimmed))
+                    .copied()
+                    .or(key_line);
+                return Err(RegistryError::BroadAliasRejected {
+                    alias: alias_trimmed.to_string(),
+                    line: alias_line,
+                });
+            }
+
+            Ok(alias_lower)
+        })
+        .collect::<Result<Vec<_>, RegistryError>>()?;
 
     if normalized_aliases.is_empty() {
         return Err(RegistryError::InvalidShape {
@@ -204,23 +199,19 @@ fn whole_word_match(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return false;
     }
-    let mut start = 0;
-    while let Some(pos) = haystack[start..].find(needle) {
-        let abs_pos = start + pos;
+    std::iter::successors(haystack.find(needle), |&abs_pos| {
+        // Advance past one whole char so overlapping occurrences still match.
+        let next = abs_pos + haystack[abs_pos..].chars().next().map_or(1, char::len_utf8);
+        haystack[next..].find(needle).map(|pos| next + pos)
+    })
+    .any(|abs_pos| {
         let end = abs_pos + needle.len();
-
         let left_boundary =
             abs_pos == 0 || !haystack.as_bytes()[abs_pos - 1].is_ascii_alphanumeric();
         let right_boundary =
             end == haystack.len() || !haystack.as_bytes()[end].is_ascii_alphanumeric();
-
-        if left_boundary && right_boundary {
-            return true;
-        }
-        // Advance past one whole char so overlapping occurrences still match
-        start = abs_pos + haystack[abs_pos..].chars().next().map_or(1, char::len_utf8);
-    }
-    false
+        left_boundary && right_boundary
+    })
 }
 
 /// A user-editable mapping from website hostnames to sender aliases.
@@ -253,12 +244,10 @@ impl DomainRegistry {
 
         let line_map = build_line_map(toml_str);
 
-        let mut domains: HashMap<String, Vec<String>> = HashMap::new();
-
-        for (key, val) in domains_obj {
-            let normalized_aliases = load_entry(key, val, &line_map, cfg)?;
-            domains.insert(normalize_host(key), normalized_aliases);
-        }
+        let domains: HashMap<String, Vec<String>> = domains_obj
+            .iter()
+            .map(|(key, val)| Ok((normalize_host(key), load_entry(key, val, &line_map, cfg)?)))
+            .collect::<Result<_, RegistryError>>()?;
 
         Ok(DomainRegistry { domains })
     }
@@ -294,32 +283,19 @@ impl DomainRegistry {
 
         if let Some(domain) = extract_email_domain(&sender_lower) {
             let normalized = normalize_host(domain);
-            for alias in aliases {
-                if normalized == *alias {
-                    return true;
-                }
-                // dot-boundary subdomain: "mail.example.com" ends with ".example.com"
-                // Only dot-bearing aliases match via suffix to avoid a
-                // dotless alias like "com" becoming a TLD wildcard.
-                if alias.contains('.') {
-                    if let Some(rest) = normalized.strip_suffix(alias.as_str()) {
-                        if rest.ends_with('.') {
-                            return true;
-                        }
-                    }
-                }
-            }
-            return false;
+            return aliases.iter().any(|alias| {
+                normalized == *alias
+                    || (alias.contains('.')
+                        && normalized
+                            .strip_suffix(alias.as_str())
+                            .is_some_and(|rest| rest.ends_with('.')))
+            });
         }
 
         // Non-email sender: whole-word match on alphanumeric boundaries
-        for alias in aliases {
-            if whole_word_match(&sender_lower, alias) {
-                return true;
-            }
-        }
-
-        false
+        aliases
+            .iter()
+            .any(|alias| whole_word_match(&sender_lower, alias))
     }
 }
 

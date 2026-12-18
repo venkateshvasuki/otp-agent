@@ -19,9 +19,8 @@ export function fillSplitOTPGroup(boxes, code) {
     "value",
   ).set;
 
-  for (let i = 0; i < boxes.length; i++) {
+  boxes.forEach((box, i) => {
     const digit = code[i];
-    const box = boxes[i];
 
     nativeSetter.call(box, digit);
 
@@ -33,7 +32,7 @@ export function fillSplitOTPGroup(boxes, code) {
     if (i + 1 < boxes.length) {
       boxes[i + 1].focus();
     }
-  }
+  });
 
   return true;
 }

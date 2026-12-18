@@ -4,12 +4,11 @@ use otp_readers::attributed_body;
 use std::path::PathBuf;
 
 fn fixture(name: &str) -> PathBuf {
-    let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    p.push("tests");
-    p.push("fixtures");
-    p.push("attributed");
-    p.push(name);
-    p
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("attributed")
+        .join(name)
 }
 
 fn read_fixture(name: &str) -> Vec<u8> {

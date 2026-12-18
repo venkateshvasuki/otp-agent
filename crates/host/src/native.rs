@@ -58,35 +58,33 @@ pub fn run_native_loop(cfg: &Config) {
 
 /// Serve the Native Messaging protocol on generic reader/writer.
 pub fn serve<R: Read, W: Write>(reader: &mut R, writer: &mut W, cfg: &Config) {
-    loop {
-        let frame = match protocol::read_frame(reader, cfg.max_frame_size) {
-            Ok(Some(payload)) => payload,
-            Ok(None) => break,
-            Err(_) => {
-                eprintln!("native host: protocol read error, sending invalid_request");
-                let resp =
-                    native_response(RetrievalOutcome::failure(OtpError::InvalidRequest), cfg);
-                if let Ok(json) = serde_json::to_string(&resp) {
-                    let _ = protocol::write_frame(writer, &json, cfg.max_frame_size);
-                }
-                break;
+    let frame = match protocol::read_frame(reader, cfg.max_frame_size) {
+        Ok(Some(payload)) => payload,
+        Ok(None) => return,
+        Err(_) => {
+            eprintln!("native host: protocol read error, sending invalid_request");
+            let resp = native_response(RetrievalOutcome::failure(OtpError::InvalidRequest), cfg);
+            if let Ok(json) = serde_json::to_string(&resp) {
+                let _ = protocol::write_frame(writer, &json, cfg.max_frame_size);
             }
-        };
-
-        let outcome = handle_request(&frame, cfg);
-        let resp = native_response(outcome, cfg);
-        let json = serde_json::to_string(&resp).unwrap_or_else(|_| {
-            serde_json::to_string(&native_response(
-                RetrievalOutcome::failure(OtpError::InvalidRequest),
-                cfg,
-            ))
-            .unwrap_or_default()
-        });
-
-        if protocol::write_frame(writer, &json, cfg.max_frame_size).is_err() {
-            break;
+            return;
         }
+    };
+
+    let outcome = handle_request(&frame, cfg);
+    let resp = native_response(outcome, cfg);
+    let json = serde_json::to_string(&resp).unwrap_or_else(|_| {
+        serde_json::to_string(&native_response(
+            RetrievalOutcome::failure(OtpError::InvalidRequest),
+            cfg,
+        ))
+        .unwrap_or_default()
+    });
+
+    if protocol::write_frame(writer, &json, cfg.max_frame_size).is_err() {
+        return;
     }
+    serve(reader, writer, cfg);
 }
 
 /// Parse a JSON frame, dispatch the action, and return the outcome.
@@ -126,12 +124,12 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
     }
     // Design §5: server-side caps regardless of what the extension requests;
     // an omitted window falls back to the configured default.
-    let mut capped_req = req.clone();
-    let resolved_age = capped_req.resolved_max_age(cfg.default_max_age_seconds);
-    capped_req.max_age_seconds = Some(resolved_age.min(cfg.server_max_age_seconds));
-    if capped_req.wait_seconds > cfg.server_max_wait_seconds {
-        capped_req.wait_seconds = cfg.server_max_wait_seconds;
-    }
+    let resolved_age = req.resolved_max_age(cfg.default_max_age_seconds);
+    let capped_req = OtpRequest {
+        max_age_seconds: Some(resolved_age.min(cfg.server_max_age_seconds)),
+        wait_seconds: req.wait_seconds.min(cfg.server_max_wait_seconds),
+        ..req.clone()
+    };
 
     let registry_path = cfg.resolve_path(&cfg.default_registry_path);
     let registry = match load_registry(&registry_path, cfg) {
@@ -149,7 +147,7 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
     let readers: Vec<Box<dyn SourceReader>> = build_readers(cfg);
     let reader_refs: Vec<&dyn SourceReader> = readers.iter().map(|r| r.as_ref()).collect();
 
-    let mut outcome = engine::retrieve(&registry, &capped_req, &reader_refs, cfg);
+    let outcome = engine::retrieve(&registry, &capped_req, &reader_refs, cfg);
 
     if !outcome.ok {
         eprintln!(
@@ -168,40 +166,62 @@ fn execute_get_otp(req: &OtpRequest, cfg: &Config) -> RetrievalOutcome {
             return outcome;
         };
         // A zero backoff would busy-loop until the window expires.
-        let mut backoff = std::time::Duration::from_secs(cfg.retry_initial_backoff_secs.max(1));
-        let mut attempts: u32 = 0;
-
-        loop {
-            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-            if remaining.is_zero() {
-                break;
-            }
-            let sleep = backoff.min(remaining);
-            std::thread::sleep(sleep);
-
-            attempts += 1;
-            outcome = engine::retrieve(&registry, &capped_req, &reader_refs, cfg);
-
-            if sources_down(&outcome) {
-                eprintln!(
-                    "native host: domain {}: retry attempt {attempts} hit source failure: {}",
-                    capped_req.domain, outcome.message
-                );
-            }
-            if !is_retryable(&outcome) {
-                return outcome;
-            }
-            backoff = backoff.saturating_mul(2);
-        }
-
-        eprintln!(
-            "native host: domain {}: wait window elapsed after {attempts} retry attempt(s), returning timeout",
-            capped_req.domain
+        let backoff = std::time::Duration::from_secs(cfg.retry_initial_backoff_secs.max(1));
+        return retry_until(
+            deadline,
+            backoff,
+            0,
+            &registry,
+            &capped_req,
+            &reader_refs,
+            cfg,
         );
-        return RetrievalOutcome::failure(OtpError::Timeout);
     }
 
     outcome
+}
+
+#[allow(clippy::too_many_arguments)]
+fn retry_until(
+    deadline: std::time::Instant,
+    backoff: std::time::Duration,
+    attempts: u32,
+    registry: &DomainRegistry,
+    req: &OtpRequest,
+    reader_refs: &[&dyn SourceReader],
+    cfg: &Config,
+) -> RetrievalOutcome {
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    if remaining.is_zero() {
+        eprintln!(
+            "native host: domain {}: wait window elapsed after {attempts} retry attempt(s), returning timeout",
+            req.domain
+        );
+        return RetrievalOutcome::failure(OtpError::Timeout);
+    }
+    std::thread::sleep(backoff.min(remaining));
+
+    let attempts = attempts + 1;
+    let outcome = engine::retrieve(registry, req, reader_refs, cfg);
+
+    if sources_down(&outcome) {
+        eprintln!(
+            "native host: domain {}: retry attempt {attempts} hit source failure: {}",
+            req.domain, outcome.message
+        );
+    }
+    if !is_retryable(&outcome) {
+        return outcome;
+    }
+    retry_until(
+        deadline,
+        backoff.saturating_mul(2),
+        attempts,
+        registry,
+        req,
+        reader_refs,
+        cfg,
+    )
 }
 
 /// True when the outcome says the sources themselves were unavailable.

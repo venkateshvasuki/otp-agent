@@ -1,8 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+/** Resolve from outside while keeping all bindings immutable. */
+function makeDeferred() {
+  const cell = {};
+  const promise = new Promise((resolve) => {
+    cell.resolve = resolve;
+  });
+  return { promise, resolve: cell.resolve };
+}
+
 describe("request cooldown and navigation cancellation", () => {
   /** @type {() => Promise<void>} */
-  let tryAutofill;
+  const harness = { tryAutofill: null };
 
   beforeEach(async () => {
     document.body.innerHTML = "";
@@ -28,7 +37,7 @@ describe("request cooldown and navigation cancellation", () => {
     });
 
     const mod = await import("../src/content.js");
-    tryAutofill = mod.tryAutofill;
+    harness.tryAutofill = mod.tryAutofill;
   });
 
   afterEach(() => {
@@ -37,19 +46,17 @@ describe("request cooldown and navigation cancellation", () => {
   });
 
   it("does not issue a second request while one is in flight", async () => {
-    let resolve1;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve1 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
     const input = document.createElement("input");
     input.autocomplete = "one-time-code";
     document.body.appendChild(input);
 
-    const p1 = tryAutofill();
-    const p2 = tryAutofill();
+    const p1 = harness.tryAutofill();
+    const p2 = harness.tryAutofill();
 
-    resolve1({ ok: true, code: "123456" });
+    deferred.resolve({ ok: true, code: "123456" });
 
     await p1;
     await p2;
@@ -58,16 +65,14 @@ describe("request cooldown and navigation cancellation", () => {
   });
 
   it("invalidates an in-flight request when location.href changes", async () => {
-    let resolve1;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve1 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
     const input = document.createElement("input");
     input.autocomplete = "one-time-code";
     document.body.appendChild(input);
 
-    const promise = tryAutofill();
+    const promise = harness.tryAutofill();
 
     Object.defineProperty(window, "location", {
       value: {
@@ -79,7 +84,7 @@ describe("request cooldown and navigation cancellation", () => {
       configurable: true,
     });
 
-    resolve1({ ok: true, code: "123456" });
+    deferred.resolve({ ok: true, code: "123456" });
     await promise;
 
     expect(input.value).toBe("");
@@ -87,17 +92,15 @@ describe("request cooldown and navigation cancellation", () => {
   });
 
   it("fills the field on a successful round-trip", async () => {
-    let resolve1;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve1 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
     const input = document.createElement("input");
     input.autocomplete = "one-time-code";
     document.body.appendChild(input);
 
-    const promise = tryAutofill();
-    resolve1({ ok: true, code: "123456" });
+    const promise = harness.tryAutofill();
+    deferred.resolve({ ok: true, code: "123456" });
     await promise;
 
     expect(input.value).toBe("123456");
@@ -112,24 +115,22 @@ describe("request cooldown and navigation cancellation", () => {
     input.autocomplete = "one-time-code";
     document.body.appendChild(input);
 
-    await tryAutofill();
+    await harness.tryAutofill();
     expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
 
     // Second call within cooldown: no request.
-    await tryAutofill();
+    await harness.tryAutofill();
     expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
 
     // Advance past cooldown.
     vi.advanceTimersByTime(6_000);
 
     // New request should go out.
-    let resolve3;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve3 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
-    const p3 = tryAutofill();
-    resolve3({ ok: true, code: "999999" });
+    const p3 = harness.tryAutofill();
+    deferred.resolve({ ok: true, code: "999999" });
     await p3;
 
     expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(2);
@@ -142,23 +143,21 @@ describe("request cooldown and navigation cancellation", () => {
     input.autocomplete = "one-time-code";
     document.body.appendChild(input);
 
-    await tryAutofill();
+    await harness.tryAutofill();
     expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
 
     // Within cooldown.
-    await tryAutofill();
+    await harness.tryAutofill();
     expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
 
     // After cooldown.
     vi.advanceTimersByTime(6_000);
 
-    let resolve3;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve3 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
-    const p3 = tryAutofill();
-    resolve3({ ok: true, code: "888888" });
+    const p3 = harness.tryAutofill();
+    deferred.resolve({ ok: true, code: "888888" });
     await p3;
 
     expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(2);
@@ -171,19 +170,17 @@ describe("request cooldown and navigation cancellation", () => {
     input.autocomplete = "one-time-code";
     document.body.appendChild(input);
 
-    await tryAutofill();
+    await harness.tryAutofill();
     expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
 
     // Wait past cooldown.
     vi.advanceTimersByTime(6_000);
 
     // Now succeed.
-    let resolve2;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve2 = r; }),
-    );
-    const p2 = tryAutofill();
-    resolve2({ ok: true, code: "777777" });
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
+    const p2 = harness.tryAutofill();
+    deferred.resolve({ ok: true, code: "777777" });
     await p2;
 
     expect(input.value).toBe("777777");
@@ -193,7 +190,7 @@ describe("request cooldown and navigation cancellation", () => {
 
 describe("tryAutofill split-OTP path", () => {
   /** @type {() => Promise<void>} */
-  let tryAutofill;
+  const harness = { tryAutofill: null };
 
   beforeEach(async () => {
     document.body.innerHTML = "";
@@ -218,7 +215,7 @@ describe("tryAutofill split-OTP path", () => {
     });
 
     const mod = await import("../src/content.js");
-    tryAutofill = mod.tryAutofill;
+    harness.tryAutofill = mod.tryAutofill;
   });
 
   afterEach(() => {
@@ -240,17 +237,15 @@ describe("tryAutofill split-OTP path", () => {
   }
 
   it("does not issue a second split request while one is in flight", async () => {
-    let resolve1;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve1 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
     setSplitBody();
 
-    const p1 = tryAutofill();
-    const p2 = tryAutofill();
+    const p1 = harness.tryAutofill();
+    const p2 = harness.tryAutofill();
 
-    resolve1({ ok: true, code: "123456" });
+    deferred.resolve({ ok: true, code: "123456" });
 
     await p1;
     await p2;
@@ -259,14 +254,12 @@ describe("tryAutofill split-OTP path", () => {
   });
 
   it("aborts a split fill when location.href changes while in-flight", async () => {
-    let resolve1;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve1 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
     const boxes = setSplitBody();
 
-    const promise = tryAutofill();
+    const promise = harness.tryAutofill();
 
     Object.defineProperty(window, "location", {
       value: {
@@ -278,7 +271,7 @@ describe("tryAutofill split-OTP path", () => {
       configurable: true,
     });
 
-    resolve1({ ok: true, code: "123456" });
+    deferred.resolve({ ok: true, code: "123456" });
     await promise;
 
     expect(boxes.every((b) => b.value === "")).toBe(true);
@@ -286,19 +279,17 @@ describe("tryAutofill split-OTP path", () => {
   });
 
   it("aborts a split fill when a box goes stale (removed from DOM)", async () => {
-    let resolve1;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve1 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
     const boxes = setSplitBody();
     // Remove one box after detection but before fill
     boxes[0].remove();
 
-    const promise = tryAutofill();
+    const promise = harness.tryAutofill();
 
     // freshGroup.every(el => el.isConnected) fails → abort
-    resolve1({ ok: true, code: "123456" });
+    deferred.resolve({ ok: true, code: "123456" });
     await promise;
 
     expect(boxes.slice(1).every((b) => b.value === "")).toBe(true);
@@ -306,34 +297,30 @@ describe("tryAutofill split-OTP path", () => {
   });
 
   it("aborts a split fill when re-detection returns zero groups", async () => {
-    let resolve1;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve1 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
     const boxes = setSplitBody();
 
-    const promise = tryAutofill();
+    const promise = harness.tryAutofill();
 
     // Clear the DOM before resolve so re-detection finds nothing.
     document.body.innerHTML = "";
-    resolve1({ ok: true, code: "123456" });
+    deferred.resolve({ ok: true, code: "123456" });
     await promise;
 
     expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it("aborts a split fill when a box is pre-filled (allEmpty fails)", async () => {
-    let resolve1;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve1 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
     const boxes = setSplitBody();
     boxes[2].value = "3";
 
-    const promise = tryAutofill();
-    resolve1({ ok: true, code: "123456" });
+    const promise = harness.tryAutofill();
+    deferred.resolve({ ok: true, code: "123456" });
     await promise;
 
     // boxes were not changed
@@ -352,20 +339,18 @@ describe("tryAutofill split-OTP path", () => {
       chrome.runtime.sendMessage.mockResolvedValue({ ok: false, error: "no_matching_otp" });
       const boxes = setSplitBody();
 
-      await tryAutofill();
+      await harness.tryAutofill();
       expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
 
-      await tryAutofill();
+      await harness.tryAutofill();
       expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
 
       vi.advanceTimersByTime(6_000);
 
-      let resolve2;
-      chrome.runtime.sendMessage.mockImplementation(
-        () => new Promise((r) => { resolve2 = r; }),
-      );
-      const p = tryAutofill();
-      resolve2({ ok: true, code: "123456" });
+      const deferred = makeDeferred();
+      chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
+      const p = harness.tryAutofill();
+      deferred.resolve({ ok: true, code: "123456" });
       await p;
 
       expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(2);
@@ -376,16 +361,14 @@ describe("tryAutofill split-OTP path", () => {
   });
 
   it("aborts a split fill when code length mismatches boxes (fail-closed)", async () => {
-    let resolve1;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve1 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
     const boxes = setSplitBody();
 
-    const promise = tryAutofill();
+    const promise = harness.tryAutofill();
     // 8-digit code, 6-box group → fillSplitOTPGroup returns false
-    resolve1({ ok: true, code: "12345678" });
+    deferred.resolve({ ok: true, code: "12345678" });
     await promise;
 
     expect(boxes.every((b) => b.value === "")).toBe(true);
@@ -393,15 +376,13 @@ describe("tryAutofill split-OTP path", () => {
   });
 
   it("fills a 6-box split group left-to-right on exact match", async () => {
-    let resolve1;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve1 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
     const boxes = setSplitBody();
 
-    const promise = tryAutofill();
-    resolve1({ ok: true, code: "123456" });
+    const promise = harness.tryAutofill();
+    deferred.resolve({ ok: true, code: "123456" });
     await promise;
 
     expect(boxes[0].value).toBe("1");
@@ -414,10 +395,8 @@ describe("tryAutofill split-OTP path", () => {
   });
 
   it("takes the split path over the single-input path when both exist", async () => {
-    let resolve1;
-    chrome.runtime.sendMessage.mockImplementation(
-      () => new Promise((r) => { resolve1 = r; }),
-    );
+    const deferred = makeDeferred();
+    chrome.runtime.sendMessage.mockImplementation(() => deferred.promise);
 
     // Split group
     const boxes = setSplitBody();
@@ -426,8 +405,8 @@ describe("tryAutofill split-OTP path", () => {
     single.autocomplete = "one-time-code";
     document.body.appendChild(single);
 
-    const promise = tryAutofill();
-    resolve1({ ok: true, code: "123456" });
+    const promise = harness.tryAutofill();
+    deferred.resolve({ ok: true, code: "123456" });
     await promise;
 
     // Split group was filled

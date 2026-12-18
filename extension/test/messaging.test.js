@@ -1,17 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { requestOTP } from "../src/messaging.js";
 
 describe("requestOTP", () => {
-  /** @type {import("../src/messaging.js").requestOTP} */
-  let requestOTP;
-
   beforeEach(async () => {
     globalThis.chrome = {
       runtime: {
         sendMessage: vi.fn(),
       },
     };
-    const mod = await import("../src/messaging.js");
-    requestOTP = mod.requestOTP;
   });
 
   afterEach(() => {
